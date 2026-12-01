@@ -1,0 +1,51 @@
+digraph A {
+  graph [rankdir=LR, fontname="Helvetica", nodesep=0.35, ranksep=0.75, pad=0.3, label="ShopEasy Retourenprozess – Systemarchitektur Sprint 4 (n8n als Workflow-Engine)", labelloc=t, fontsize=16];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, fillcolor="#ffffff", color="#9ca3af"];
+  edge [fontname="Helvetica", fontsize=9, color="#4b5563"];
+
+  subgraph cluster_ext { label="Kanäle"; style="rounded,dashed"; color="#9ca3af";
+    kunde [label="Kund:in", shape=ellipse, fillcolor="#f3f4f6"];
+    mp [label="Mock-Marktplatz (S2)\nAmazon · Zalando\n:8001", fillcolor="#dcfce7", color="#059669"];
+    gmail [label="Retouren-Postfach\n(Gmail)", fillcolor="#f5f3ff"];
+  }
+
+  subgraph cluster_s2 { label="Sprint-2-Dienste"; style="rounded"; color="#059669"; fontcolor="#059669";
+    rs [label="Retouren-Service :8002\nREST · Normalisierung\nWebshop · Marktplatz · E-Mail", fillcolor="#dcfce7", color="#059669"];
+    grpc [label="Wareneingang :50051\ngRPC · Prüffrist 24 h", fillcolor="#dcfce7", color="#059669"];
+    akte [label="Retourenakte\n(SQLite)", shape=cylinder, fillcolor="#f0fdf4", color="#059669"];
+    mq [label="RabbitMQ\nExchange retouren.status", fillcolor="#fef9c3", color="#ca8a04"];
+    cons [label="Consumer\neventlog · kundeninfo", fillcolor="#fef9c3", color="#ca8a04"];
+    scan [label="Scanner-CLI\n(Lager)", fillcolor="#dbeafe", color="#2563eb"];
+  }
+
+  subgraph cluster_s4 { label="Sprint 4"; style="rounded"; color="#ea580c"; fontcolor="#ea580c";
+    gw [label="Workflow-Gateway :8004\nEvents → Start/Korrelation\nStatus → Akte + Event", fillcolor="#ffedd5", color="#ea580c"];
+    subgraph cluster_n8n { label="n8n :5678 – Workflow-Engine"; style="rounded,filled"; fillcolor="#fff7ed"; color="#ea580c";
+      wf [label="Retourenprozess\nGateways · Warten · Retry\nFehlerpfade · Parallel", fillcolor="#ffedd5", color="#ea580c"];
+      rules [label="Regeltabellen\nFreigabe · Annahme", fillcolor="#fed7aa", color="#ea580c"];
+      forms [label="Formulare\n(User Tasks)", fillcolor="#dbeafe", color="#2563eb"];
+      ewf [label="Fehler-Workflow", fillcolor="#fee2e2", color="#dc2626"];
+    }
+    mock [label="Mock-Backend :8003\nERP/CRM · Versand · Zahlung\nTasklist", fillcolor="#dcfce7", color="#059669"];
+  }
+
+  ma [label="Mitarbeitende\nKundenservice · Lager\nBuchhaltung · IT", shape=ellipse, fillcolor="#dbeafe", color="#2563eb"];
+  erpfe [label="ERP-Frontend (Web)", fillcolor="#f3f4f6"];
+
+  kunde -> mp; kunde -> gmail [label="formlose Mail"];
+  mp -> rs [label="Polling / Webhook"];
+  gmail -> wf [label="Gmail-Trigger", color="#ea580c"];
+  wf -> rs [label="POST /returns/email"];
+  rs -> akte; grpc -> akte; gw -> akte [dir=both];
+  rs -> mq [label="retoure.registriert"];
+  scan -> grpc [label="receive / inspect"];
+  grpc -> mq [label="ware.eingegangen\npruefung.abgeschlossen"];
+  mq -> cons;
+  mq -> gw [label="Queue workflow", color="#ea580c", penwidth=1.5];
+  gw -> wf [label="Start-Webhook /\nResume-URL", color="#ea580c", penwidth=1.5];
+  wf -> gw [label="Status, Dubletten,\nKorrelation"];
+  gw -> mq [label="6 Workflow-Events"];
+  wf -> mock [label="Bestellung, Label,\nErstattung, Aufgaben"];
+  wf -> rules [dir=none]; wf -> forms [dir=both]; ewf -> mock [color="#dc2626"];
+  ma -> mock [label="Tasklist"]; ma -> forms; ma -> scan; ma -> erpfe [label="Buchung"];
+}

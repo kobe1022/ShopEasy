@@ -95,6 +95,30 @@ services:
     <<: *dienst
     command: python -m shopeasy.consumers.kundeninfo
 
+  # ---- Sprint 4 (n8n laeuft ausserhalb, siehe docs/sprint4.md) ----------------
+  workflow-gateway:
+    <<: *dienst
+    command: python -m shopeasy.workflow_gateway
+    ports:
+      - "8004:8004"
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      DB_PATH: /daten/retourenakte.db
+      IDEMPOTENZ_DB: /daten/verarbeitete_events.db
+      WORKFLOW_DB: /daten/workflow.db
+      SERVICE_HOST: 0.0.0.0
+      N8N_START_WEBHOOK: http://host.docker.internal:5678/webhook/retoure-gestartet
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  backend-mock:
+    <<: *dienst
+    command: python -m shopeasy.backend_mock
+    ports:
+      - "8003:8003"
+    environment:
+      SERVICE_HOST: 0.0.0.0
+
 volumes:
   rabbitmq-data:
   daten:

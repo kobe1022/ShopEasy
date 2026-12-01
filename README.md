@@ -14,6 +14,9 @@ Dazu gehören ein **Retouren-Service** (holt Marktplatz-Meldungen ab, wandelt si
 einheitliches Modell um und legt sie in der Retourenakte an, `src/shopeasy/return_service/`)
 und eine **Scanner-CLI** als gRPC-Client (`src/shopeasy/clients/`).
 
+> **Sprint 4 (Workflow mit n8n):** siehe [docs/sprint4/README.md](docs/sprint4/README.md),
+> Start ohne Docker: `./scripts/sprint4_start.sh` und `./scripts/sprint4_n8n.sh`.
+
 ## Starten
 
 Voraussetzung: Docker. Für Demo, Scanner-CLI und Tests zusätzlich _uv_ und Python 3.15

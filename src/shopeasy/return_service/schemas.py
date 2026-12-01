@@ -42,6 +42,22 @@ class WebshopAnmeldung(BaseModel):
         )
 
 
+class EmailAnmeldung(WebshopAnmeldung):
+    """Formlose Retoure per E-Mail, von der Sachbearbeitung erfasst (Sprint 4).
+
+    Soll-BPMN: Start "Retouren-E-Mail eingegangen". In Sprint 4 uebertraegt ein
+    Mensch die Angaben aus der Mail (User Task im n8n-Workflow), in Sprint 5 ein
+    KI-Agent. Gleiche Felder wie beim Webshop, aber Kanal EMAIL.
+    """
+
+    def als_neue_retoure(self) -> NeueRetoure:
+        return NeueRetoure(
+            kanal=Kanal.EMAIL,
+            gemeldet_am=datetime.now(UTC).date(),
+            **self.model_dump(),
+        )
+
+
 class RetoureMitHistorie(Retoure):
     """Antwort von GET /returns/{retouren_id} (Issue #14).
 

@@ -18,3 +18,12 @@ MARKETPLACE_MOCK_URL = os.environ.get(
     "MARKETPLACE_MOCK_URL", f"http://127.0.0.1:{MARKETPLACE_MOCK_PORT}"
 )
 WAREHOUSE_GRPC_ADDRESS = os.environ.get("WAREHOUSE_GRPC_ADDRESS", "127.0.0.1:50051")
+
+# Sprint 4: Workflow (n8n) und Mock-Backend
+BACKEND_MOCK_PORT = int(os.environ.get("BACKEND_MOCK_PORT", "8003"))
+WORKFLOW_GATEWAY_PORT = int(os.environ.get("WORKFLOW_GATEWAY_PORT", "8004"))
+SERVICE_HOST = os.environ.get("SERVICE_HOST", "127.0.0.1")  # in Docker: 0.0.0.0
+WORKFLOW_DB = os.environ.get("WORKFLOW_DB", "data/workflow.db")
+N8N_START_WEBHOOK = os.environ.get(
+    "N8N_START_WEBHOOK", "http://127.0.0.1:5678/webhook/retoure-gestartet"
+)

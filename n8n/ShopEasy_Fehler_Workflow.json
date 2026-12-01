@@ -1,0 +1,83 @@
+{
+  "name": "ShopEasy Fehler-Workflow (Sprint 4)",
+  "nodes": [
+    {
+      "id": "63f06880-cca9-4aa4-a962-7fa45ac01251",
+      "name": "Workflow-Fehler aufgetreten",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8930fdfd-d71e-4b7d-b632-c8cad06cd7b3",
+      "name": "Fehlermeldung aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nreturn [{ json: {\n  key: 'fehler-' + (e.execution?.id || Date.now()),\n  retouren_id: null,\n  title: 'Technischer Fehler im Workflow prüfen',\n  role: 'IT',\n  url: e.execution?.url || 'http://localhost:5678',\n  info: (e.execution?.lastNodeExecuted || '?') + ': ' + (e.execution?.error?.message || 'unbekannter Fehler'),\n  context: { workflow: e.workflow?.name, executionId: e.execution?.id },\n} }];"
+      }
+    },
+    {
+      "id": "6e01be13-64b9-4859-aff4-cde16a9aad25",
+      "name": "Aufgabe für IT einstellen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8003/tasks",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Workflow-Fehler aufgetreten": {
+      "main": [
+        [
+          {
+            "node": "Fehlermeldung aufbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fehlermeldung aufbereiten": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe für IT einstellen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {},
+  "tags": []
+}

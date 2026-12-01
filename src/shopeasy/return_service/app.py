@@ -4,6 +4,7 @@ Nimmt Retourenanmeldungen aus allen Kanaelen an und legt sie in der
 Retourenakte an (siehe docs/sprint2-plan.md, Abschnitt 3.2):
 
 - Webshop:     POST /returns
+- E-Mail:      POST /returns/email (Sprint 4, von der Sachbearbeitung erfasst)
 - Marktplatz:  POST /returns/marketplace/{marketplace} (Webhook, Push)
                POST /returns/poll (Abholen mit Quittierung, Pull)
 - Abfrage:     GET /returns/{retouren_id} (Status und Historie)
@@ -29,6 +30,7 @@ from shopeasy.return_service.normalisierung import (
     uebersetzen,
 )
 from shopeasy.return_service.schemas import (
+    EmailAnmeldung,
     PollEintrag,
     PollErgebnis,
     RetoureMitHistorie,
@@ -82,6 +84,19 @@ def create_return(anmeldung: WebshopAnmeldung):
 
     Soll-BPMN: "Retoure ueber Webshop-Formular anmelden" ->
     "Retourenvorgang anlegen, Retouren-ID vergeben".
+    """
+    retoure = retourenakte.anlegen(anmeldung.als_neue_retoure(), quelle=QUELLE)
+    registriert_melden(retoure)
+    return retoure
+
+
+@app.post("/returns/email", status_code=201, response_model=Retoure)
+def create_email_return(anmeldung: EmailAnmeldung):
+    """Formlose E-Mail-Retoure anlegen, nachdem die Angaben erfasst wurden (Sprint 4).
+
+    Soll-BPMN: "Retoure formlos per E-Mail anmelden" -> "Retourenvorgang anlegen,
+    Retouren-ID vergeben". Das Event retoure.registriert startet danach den
+    Workflow, genau wie bei Webshop und Marktplatz.
     """
     retoure = retourenakte.anlegen(anmeldung.als_neue_retoure(), quelle=QUELLE)
     registriert_melden(retoure)

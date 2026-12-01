@@ -248,3 +248,10 @@ def test_polling_ungueltige_meldungen_blockieren_die_anderen_nicht(
     # die ungueltigen bleiben unquittiert beim Marktplatz liegen
     assert list(marktplatz["amazon"]) == ["AMZ-RET-009001"]
     assert list(marktplatz["zalando"]) == ["ZRET-2026-009001"]
+
+
+def test_email_anmeldung_kanal_email(client, events):
+    antwort = client.post("/returns/email", json=WEBSHOP_ANMELDUNG)
+    assert antwort.status_code == 201
+    assert antwort.json()["kanal"] == "EMAIL"
+    assert events[0].event_type == EventType.RETOURE_REGISTRIERT

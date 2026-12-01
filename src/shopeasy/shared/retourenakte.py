@@ -266,6 +266,23 @@ def finde_per_externer_id(
         return _lade(conn, retouren_id) if retouren_id else None
 
 
+def suche_per_bestellung(
+    bestell_nr: str, db_path: str | Path | None = None
+) -> list[Retoure]:
+    """Alle Retouren zu einer Bestellnummer, aelteste zuerst (Sprint 4: Dublettenpruefung
+    im Workflow, Regel "zur Bestellung laeuft bereits eine Retoure")."""
+    with closing(verbinden(db_path)) as conn:
+        ids = [
+            z["retouren_id"]
+            for z in conn.execute(
+                "SELECT retouren_id FROM retouren WHERE bestell_nr = ?"
+                " ORDER BY angelegt_am, retouren_id",
+                (bestell_nr,),
+            )
+        ]
+        return [r for r in (_lade(conn, i) for i in ids) if r is not None]
+
+
 def status_setzen(
     retouren_id: str,
     status: RetourenStatus,

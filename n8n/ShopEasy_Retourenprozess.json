@@ -1,0 +1,2561 @@
+{
+  "name": "ShopEasy Retourenprozess (Sprint 4)",
+  "nodes": [
+    {
+      "name": "Notiz 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -760,
+        -620
+      ],
+      "parameters": {
+        "content": "## ShopEasy Retourenprozess (Soll, Sprint 4)\nn8n = Workflow-Engine · Tasklist: http://127.0.0.1:8003\n\n**Start:** Event `retoure.registriert` (RabbitMQ) → Workflow-Gateway → Webhook. Kanäle Webshop, Amazon, Zalando (Retouren-Service) und E-Mail (Gmail → Erfassung → Retouren-Service).\n**Warten auf Lager:** gRPC-Scanner → Event → Gateway → Resume-URL (Korrelation über Retouren-ID).\n**Status:** über das Gateway in die Retourenakte + Status-Event an RabbitMQ.\n**Fehler:** Retry 3× → Fehlerausgang → Aufgabe „Störung klären“.",
+        "width": 980,
+        "height": 260,
+        "color": 5
+      },
+      "id": "7614abb7-2c23-476f-b5af-2d18b54727bd"
+    },
+    {
+      "name": "Retouren-E-Mail eingegangen",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -720,
+        500.0
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "subject:(Retoure OR Rücksendung OR Rückgabe)"
+        },
+        "options": {}
+      },
+      "id": "6b2c221e-1ba5-4ba1-a9f0-28d27d2ec2a9"
+    },
+    {
+      "name": "Mail aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        500.0
+      ],
+      "parameters": {
+        "jsCode": "// E-Mail fuer die Sachbearbeitung aufbereiten (Sprint 5: KI-Agent extrahiert die Angaben)\nconst m = $input.first().json;\nconst from = typeof m.from === 'string' ? m.from : (m.from?.text || m.from?.value?.[0]?.address || '');\nconst treffer = from.match(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/);\nconst text = (m.text || m.textPlain || (m.html || m.textHtml || '').replace(/<[^>]+>/g, ' ') || m.snippet || '').trim();\nreturn [{ json: {\n  absender: from,\n  absenderEmail: treffer ? treffer[0] : '',\n  betreff: m.subject || '(ohne Betreff)',\n  text: text.slice(0, 2000),\n} }];"
+      },
+      "id": "d34d4709-f7a1-42dd-9ace-17e499596ed6"
+    },
+    {
+      "name": "Aufgabe: Mail erfassen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -240,
+        500.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'erfassen', retouren_id: null, title: 'Retoureninformation aus Mail erfassen', role: 'Kundenservice', url: $execution.resumeFormUrl, info: 'Von: ' + $('Mail aufbereiten').first().json.absender + ' · ' + $('Mail aufbereiten').first().json.betreff, context: {} }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "c5a8a7cf-ce7e-4451-8317-83d460605c1c"
+    },
+    {
+      "name": "Retoureninformation aus Mail erfassen",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        500.0
+      ],
+      "webhookId": "f128f739-10a1-499b-a467-130f787b6178",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Retoureninformation aus Mail erfassen",
+        "formDescription": "=<b>Von:</b> {{ $('Mail aufbereiten').first().json.absender }}<br><b>Betreff:</b> {{ $('Mail aufbereiten').first().json.betreff }}<br><br>{{ $('Mail aufbereiten').first().json.text.replace(/\\n/g, '<br>') }}<br><br>Angaben aus der Mail übernehmen. Fehlende Angaben bei der Kundin/dem Kunden erfragen.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Bestellnummer",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "ORD-100300"
+            },
+            {
+              "fieldLabel": "Kunden-E-Mail",
+              "fieldType": "email",
+              "requiredField": true,
+              "defaultValue": "={{ $('Mail aufbereiten').first().json.absenderEmail }}"
+            },
+            {
+              "fieldLabel": "Artikelnummer (SKU)",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "PULLI-BLAU-M"
+            },
+            {
+              "fieldLabel": "Menge",
+              "fieldType": "number",
+              "requiredField": true,
+              "defaultValue": "1"
+            },
+            {
+              "fieldLabel": "Retourengrund",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "19ee6c47-d4f9-419e-9c6e-6eb68fdf5ade"
+    },
+    {
+      "name": "Aufgabe erledigt: Mail erfassen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        500.0
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Mail erfassen').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Retoureninformation aus Mail erfassen').last().json }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "1de00d40-9eec-4d1c-b1a0-910f6bb9e879"
+    },
+    {
+      "name": "Retoure anlegen (Retouren-Service)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        500.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8002/returns/email",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ bestell_nr: $('Retoureninformation aus Mail erfassen').last().json['Bestellnummer'].trim(), kunde_email: $('Retoureninformation aus Mail erfassen').last().json['Kunden-E-Mail'], grund_text: $('Retoureninformation aus Mail erfassen').last().json['Retourengrund'], artikel: [{ sku: $('Retoureninformation aus Mail erfassen').last().json['Artikelnummer (SKU)'].trim(), menge: Number($('Retoureninformation aus Mail erfassen').last().json['Menge']) || 1 }] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "id": "8944b3eb-3a6e-4f91-8fdf-28f40d38c70a"
+    },
+    {
+      "name": "Ende: an Retourenprozess übergeben (retoure.registriert)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        500.0
+      ],
+      "parameters": {},
+      "id": "ffbb976f-621d-45a2-913e-51907756e25f"
+    },
+    {
+      "name": "Retoure registriert (Event)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "webhookId": "628ff5d6-24ae-4c19-925d-2d061333ed18",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retoure-gestartet",
+        "options": {}
+      },
+      "id": "7efa738d-6101-4f65-b636-40e575514cfe"
+    },
+    {
+      "name": "Retoure übernehmen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Retourenvorgang aus der Retourenakte (vom Workflow-Gateway beim Event retoure.registriert gesendet)\nconst r = $input.first().json.body || $input.first().json;\nreturn [{ json: {\n  retourenId: r.retouren_id,\n  kanal: r.kanal,\n  bestellNr: r.bestell_nr,\n  kundeEmail: r.kunde_email,\n  grund: r.grund_text,\n  artikel: r.artikel || [],\n  gemeldetAm: r.gemeldet_am || null,\n  geliefertAm: r.geliefert_am || null,\n  gestartetAm: new Date().toISOString(),\n} }];"
+      },
+      "id": "e9f3a5f5-9db0-4c71-88b0-1baa6c5101be"
+    },
+    {
+      "name": "Bisherige Retouren abrufen (Retourenakte)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=http://127.0.0.1:8004/workflow/retouren?bestell_nr={{ encodeURIComponent($('Retoure übernehmen').first().json.bestellNr) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "alwaysOutputData": true,
+      "id": "4f157072-1d19-4b6e-ae92-1f43bc1d8b8e"
+    },
+    {
+      "name": "Dublette prüfen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const c = $('Retoure übernehmen').first().json;\nconst andere = $input.all().map(i => i.json).filter(r => r.retouren_id && r.retouren_id !== c.retourenId\n  && !['ABGELEHNT', 'STORNIERT'].includes(r.status));\nreturn [{ json: { dublette: andere.length > 0, andereRetouren: andere.map(r => r.retouren_id) } }];"
+      },
+      "id": "b5333607-92b3-476a-8164-d7f3836ff506"
+    },
+    {
+      "name": "Bestell- und Kundendaten abrufen (ERP/CRM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=http://127.0.0.1:8003/orders/{{ encodeURIComponent($('Retoure übernehmen').first().json.bestellNr) }}?{{ $('Retoure übernehmen').first().json.artikel.map(a => 'sku=' + encodeURIComponent(a.sku)).join('&') }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "id": "c382cfbb-1d8f-4969-bef9-5000061aa872"
+    },
+    {
+      "name": "Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Entscheidungstabelle \"Freigabe\" (entspricht DMN, Hit Policy PRIORITY:\n// abzulehnen > manuelle Prüfung > freigegeben). Nicht berechtigt -> nie freigegeben,\n// Risiko auffaellig -> manuelle Pruefung, nie automatische Ablehnung.\nconst c = $('Retoure übernehmen').first().json;\nconst bestellung = $input.first().json;\nconst dub = $('Dublette prüfen').last().json;\n\nconst bestellt = Object.fromEntries((bestellung.artikel || []).map(a => [a.sku, a]));\nconst zurueck = c.artikel || [];\nconst unbekannt = zurueck.filter(a => !bestellt[a.sku]).map(a => a.sku);\nconst ausgeschlossen = zurueck.filter(a => bestellt[a.sku] && bestellt[a.sku].retournierbar === false).map(a => a.sku);\nconst betrag = zurueck.reduce((s, a) => s + (bestellt[a.sku] ? bestellt[a.sku].preis * a.menge : 0), 0);\n// Frist = Tage zwischen Lieferung und Anmeldung. Lieferdatum aus der Retourenakte\n// (Marktplatz-Meldung), sonst aus dem ERP; Anmeldedatum aus der Akte, sonst heute.\nconst lieferung = new Date(c.geliefertAm || bestellung.geliefert_am);\nconst anmeldung = c.gemeldetAm ? new Date(c.gemeldetAm) : new Date();\nconst tage = Math.floor((anmeldung.getTime() - lieferung.getTime()) / 86400000);\n\nconst d = {\n  dublette: dub.dublette,\n  tageSeitLieferung: tage,\n  ausgeschlosseneArtikel: ausgeschlossen.length,\n  unbekannteArtikel: unbekannt.length,\n  retourenquote: bestellung.kunde.retourenquote,\n  retouren30Tage: bestellung.kunde.retouren_30_tage,\n  fruehereAblehnungen: bestellung.kunde.fruehere_ablehnungen,\n  warenwert: Math.round(betrag * 100) / 100,\n};\n\nconst tabelle = [\n  // Berechtigung\n  { regel: 'R1', wenn: d => d.dublette,                   ergebnis: 'abzulehnen', grund: 'Dublette – zur Bestellung läuft bereits eine Retoure' },\n  { regel: 'R2', wenn: d => d.tageSeitLieferung > 30,     ergebnis: 'abzulehnen', grund: 'Rückgabefrist von 30 Tagen überschritten' },\n  { regel: 'R3', wenn: d => d.ausgeschlosseneArtikel > 0, ergebnis: 'abzulehnen', grund: 'Artikel ist von der Rückgabe ausgeschlossen' },\n  // Missbrauchsindikatoren / Auffaelligkeiten\n  { regel: 'R4', wenn: d => d.unbekannteArtikel > 0,      ergebnis: 'manuelle Prüfung', grund: 'Artikel nicht in der Bestellung gefunden' },\n  { regel: 'R5', wenn: d => d.retourenquote > 0.5,        ergebnis: 'manuelle Prüfung', grund: 'Retourenquote über 50 %' },\n  { regel: 'R6', wenn: d => d.retouren30Tage >= 3,        ergebnis: 'manuelle Prüfung', grund: 'Häufung: ≥ 3 Retouren in 30 Tagen' },\n  { regel: 'R7', wenn: d => d.fruehereAblehnungen >= 2,   ergebnis: 'manuelle Prüfung', grund: '≥ 2 frühere Ablehnungen' },\n  { regel: 'R8', wenn: d => d.warenwert > 500,            ergebnis: 'manuelle Prüfung', grund: 'Warenwert über 500 €' },\n  // Standard\n  { regel: 'R9', wenn: d => true,                         ergebnis: 'freigegeben', grund: 'Berechtigt, keine Risikoindikatoren' },\n];\n\nconst treffer = tabelle.filter(r => r.wenn(d));\nconst ergebnis = ['abzulehnen', 'manuelle Prüfung', 'freigegeben'].find(e => treffer.some(t => t.ergebnis === e));\nconst gruende = treffer.filter(t => t.ergebnis === ergebnis).map(t => `${t.regel}: ${t.grund}`);\n\nreturn [{ json: { ergebnis, gruende, gruendeText: gruende.join(' | '), eingaben: d,\n  erstattungsbetrag: d.warenwert, preise: Object.fromEntries(Object.values(bestellt).map(a => [a.sku, a.preis])) } }];"
+      },
+      "id": "d742136a-82fa-4626-87d5-2d664b73111c"
+    },
+    {
+      "name": "Freigabeergebnis?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6a06455d-df06-4480-92bb-2f3af5b6fdd9",
+                    "leftValue": "={{ $json.ergebnis }}",
+                    "rightValue": "freigegeben",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "freigegeben"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c648d5ee-7416-4670-8e5f-6b5adc01fe02",
+                    "leftValue": "={{ $json.ergebnis }}",
+                    "rightValue": "manuelle Prüfung",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "manuelle Prüfung"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "45ba1937-40e6-47c1-9789-95475229ae51",
+                    "leftValue": "={{ $json.ergebnis }}",
+                    "rightValue": "abzulehnen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "abzulehnen"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cedd10fe-3bc5-4a16-9e23-3fa559b47e3c"
+    },
+    {
+      "name": "Aufgabe: Auffällige Retoure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'auffaellig', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Auffällige Retoure prüfen und entscheiden', role: 'Kundenservice', url: $execution.resumeFormUrl, info: $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.gruendeText, context: {} }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "d6fe164e-2401-433e-aa02-defc9a6acfd6"
+    },
+    {
+      "name": "Auffällige Retoure prüfen und entscheiden",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2160,
+        200
+      ],
+      "webhookId": "c7393c28-88b5-412a-a786-335d07589c32",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Auffällige Retoure prüfen und entscheiden",
+        "formDescription": "=<b>Retoure {{ $('Retoure übernehmen').first().json.retourenId }}</b> · Bestellung {{ $('Retoure übernehmen').first().json.bestellNr }} · Kanal {{ $('Retoure übernehmen').first().json.kanal }}<br>Grund: {{ $('Retoure übernehmen').first().json.grund }}<br><br><b>Regelergebnis:</b><br>{{ $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.gruende.join('<br>') }}<br><br>Retourenquote: {{ Math.round($('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.eingaben.retourenquote * 100) }} % · Retouren 30 Tage: {{ $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.eingaben.retouren30Tage }} · Frühere Ablehnungen: {{ $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.eingaben.fruehereAblehnungen }} · Warenwert: {{ $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.eingaben.warenwert }} €",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Entscheidung",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Freigeben"
+                  },
+                  {
+                    "option": "Ablehnen"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Begründung",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "55f20188-d455-4b18-9b53-eed1b6f17359"
+    },
+    {
+      "name": "Aufgabe erledigt: Auffällige Retoure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        200
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Auffällige Retoure').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Auffällige Retoure prüfen und entscheiden').last().json }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "74c2df25-650a-440f-acd7-e3a8787d095b"
+    },
+    {
+      "name": "Freigeben?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2640,
+        200
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "69bd8ef6-388f-4f32-ac7b-c60a0ecfbcf0",
+                    "leftValue": "={{ $('Auffällige Retoure prüfen und entscheiden').last().json['Entscheidung'] }}",
+                    "rightValue": "Freigeben",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ja"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b50cfe57-6be9-4293-94bb-625fbb74264d",
+                    "leftValue": "={{ $('Auffällige Retoure prüfen und entscheiden').last().json['Entscheidung'] }}",
+                    "rightValue": "Ablehnen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "nein"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5d34a8ed-ba98-4a13-ba4a-a3a1e0616917"
+    },
+    {
+      "name": "Status: Retoure abgelehnt (vor Versand)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2880,
+        440.00000000000006
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.abgelehnt', payload: { grund: $('Auffällige Retoure prüfen und entscheiden').isExecuted ? 'Manuelle Prüfung: ' + $('Auffällige Retoure prüfen und entscheiden').last().json['Begründung'] : $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.gruendeText }, bemerkung: '' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "9e63ee85-2505-4530-bc40-7f0bf6193586"
+    },
+    {
+      "name": "Ende: Retoure vor Versand abgelehnt",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        440.00000000000006
+      ],
+      "parameters": {},
+      "id": "84ee4411-b6ac-48cf-85b2-fbc3ddf73d40"
+    },
+    {
+      "name": "Retourenlabel und Trackingnummer erzeugen (Versand)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/labels",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ retouren_id: $('Retoure übernehmen').first().json.retourenId }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "id": "2ae848c4-7678-4710-a764-ab0fda28d116"
+    },
+    {
+      "name": "Status: Label bereitgestellt",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'label.bereitgestellt', payload: { tracking_nr: $('Retourenlabel und Trackingnummer erzeugen (Versand)').last().json.tracking_nr, versanddienstleister: $('Retourenlabel und Trackingnummer erzeugen (Versand)').last().json.versanddienstleister }, bemerkung: '' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "a23f2928-b1bc-48be-bcfb-4f6f0030c31d"
+    },
+    {
+      "name": "Auf Wareneingang warten lassen (Korrelation)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3360,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/korrelationen",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ retouren_id: $('Retoure übernehmen').first().json.retourenId, ereignis: 'ware.eingegangen', resume_url: $execution.resumeUrl }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "fcd28112-ea40-4a14-8ca6-8e4d8f079f5b"
+    },
+    {
+      "name": "Auf Wareneingang warten (Prüffrist 30 Tage)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        0
+      ],
+      "webhookId": "0acc4b1e-c9b5-4bcb-8bc5-917e498e1497",
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {},
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 30,
+        "resumeUnit": "days"
+      },
+      "id": "f2ef1bfd-83e0-4b03-b0de-edb66d8a2a9b"
+    },
+    {
+      "name": "Wareneingang oder Frist?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3840,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "893ffb1a-f191-42d1-af50-cb35dfca44b6",
+                    "leftValue": "={{ $json.body ? 'Wareneingang' : 'Frist' }}",
+                    "rightValue": "Wareneingang",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Wareneingang gemeldet (gRPC)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "2223089a-599f-4391-a571-4948ff326977",
+                    "leftValue": "={{ $json.body ? 'Wareneingang' : 'Frist' }}",
+                    "rightValue": "Frist",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Prüffrist erreicht"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "391c0c15-b96f-46c4-b62c-115da9ed2fc6"
+    },
+    {
+      "name": "Aufgabe: Offene Retoure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4080,
+        -260.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'offen', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Offene Retoure prüfen', role: 'Kundenservice', url: $execution.resumeFormUrl, info: 'Prüffrist erreicht, kein Wareneingang · Tracking ' + $('Retourenlabel und Trackingnummer erzeugen (Versand)').last().json.tracking_nr, context: {} }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "e5504ab7-95d2-4ed2-ad6d-4f35535bd1c3"
+    },
+    {
+      "name": "Offene Retoure prüfen",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4320,
+        -260.0
+      ],
+      "webhookId": "b3d7b7d2-11e5-4141-9ead-5ab222c37bd4",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Offene Retoure prüfen",
+        "formDescription": "=<b>Retoure {{ $('Retoure übernehmen').first().json.retourenId }}</b>: Prüffrist abgelaufen, kein Wareneingang gemeldet.<br>Sendungsnummer {{ $('Retourenlabel und Trackingnummer erzeugen (Versand)').last().json.tracking_nr }} beim Versanddienstleister prüfen und entscheiden.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Entscheidung",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Weiter warten"
+                  },
+                  {
+                    "option": "Stornieren"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Begründung",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3ad8ded6-9461-40ef-8678-78b144dcf3d8"
+    },
+    {
+      "name": "Aufgabe erledigt: Offene Retoure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4560,
+        -260.0
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Offene Retoure').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Offene Retoure prüfen').last().json }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "54821e19-8d0d-4fed-8a84-cfddea1ed2a6"
+    },
+    {
+      "name": "Weiter warten?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        4800,
+        -260.0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f77c0946-94ac-41ed-baa2-b7d492b89fac",
+                    "leftValue": "={{ $('Offene Retoure prüfen').last().json['Entscheidung'] }}",
+                    "rightValue": "Weiter warten",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ja, neue Frist"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "bbce5af8-1268-452b-a53d-7d1408ae5fd2",
+                    "leftValue": "={{ $('Offene Retoure prüfen').last().json['Entscheidung'] }}",
+                    "rightValue": "Stornieren",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "nein, stornieren"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1c523df4-86da-4c8c-b87a-020bc763de54"
+    },
+    {
+      "name": "Status: Retoure storniert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5040,
+        -260.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.storniert', payload: { grund: 'Kein Wareneingang innerhalb der Prüffrist: ' + $('Offene Retoure prüfen').last().json['Begründung'] }, bemerkung: '' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "6a3a6d75-3989-47bb-9ab1-fdac9a0f88e4"
+    },
+    {
+      "name": "Ende: Retoure storniert",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        5280,
+        -260.0
+      ],
+      "parameters": {},
+      "id": "81557030-c45c-4513-9254-3db6523f476f"
+    },
+    {
+      "name": "Aufgabe: Ware prüfen (Scanner-App)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4080,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'pruefen', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Ware prüfen und Zustand erfassen', role: 'Lager', url: '', info: 'In der Scanner-App erfassen: scanner_cli inspect ' + $('Retoure übernehmen').first().json.retourenId + ' <ZUSTAND> · Prüffrist ' + ($('Auf Wareneingang warten (Prüffrist 30 Tage)').last().json.body.payload ? $('Auf Wareneingang warten (Prüffrist 30 Tage)').last().json.body.payload.pruef_frist : '24 h'), context: {} }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "d909a1c7-e051-4156-bf9d-ccbfe138f4e6"
+    },
+    {
+      "name": "Auf Prüfergebnis warten lassen (Korrelation)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4320,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/korrelationen",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ retouren_id: $('Retoure übernehmen').first().json.retourenId, ereignis: 'pruefung.abgeschlossen', resume_url: $execution.resumeUrl }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "60e9000c-dfeb-4d54-bf0e-8033fd76d56f"
+    },
+    {
+      "name": "Auf Prüfergebnis warten (gRPC)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4560,
+        0
+      ],
+      "webhookId": "9886fd59-6e96-45a5-bad1-c18eb6e9bfbd",
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "id": "a56fe479-285f-4518-9d8c-feb1cec329d1"
+    },
+    {
+      "name": "Aufgabe erledigt: Ware prüfen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4800,
+        0
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Ware prüfen (Scanner-App)').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Auf Prüfergebnis warten (gRPC)').last().json.body.payload }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "0c67c1a7-67e1-4c58-b215-08460c0508ba"
+    },
+    {
+      "name": "Annahme regelbasiert bewerten (Regeltabelle)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5040,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Entscheidungstabelle \"Annahme\" (entspricht DMN, Hit Policy UNIQUE).\n// Eingabe: Pruefergebnis aus dem gRPC-Wareneingang (Event pruefung.abgeschlossen)\nconst p = $('Auf Prüfergebnis warten (gRPC)').last().json.body.payload;\nconst tabelle = [\n  { zustand: 'NEUWERTIG',        entscheidung: 'annehmen',  bestandsart: 'FREI',     grund: 'Wiederverkaufsfähig' },\n  { zustand: 'GETRAGEN',         entscheidung: 'Grenzfall', bestandsart: 'BWARE',    grund: 'Gebrauchsspuren – Einzelfallentscheidung' },\n  { zustand: 'UNVOLLSTAENDIG',   entscheidung: 'Grenzfall', bestandsart: 'BWARE',    grund: 'Teile fehlen – Einzelfallentscheidung' },\n  { zustand: 'BESCHAEDIGT',      entscheidung: 'Grenzfall', bestandsart: 'GESPERRT', grund: 'Schaden – Transport- oder Gebrauchsschaden anhand der Fotos klären' },\n  { zustand: 'FALSCHER_ARTIKEL', entscheidung: 'ablehnen',  bestandsart: 'GESPERRT', grund: 'Nicht der bestellte Artikel' },\n];\nconst treffer = tabelle.find(r => r.zustand === p.condition)\n  || { zustand: p.condition, entscheidung: 'Grenzfall', bestandsart: 'GESPERRT', grund: 'Zustand unbekannt' };\nreturn [{ json: { ...treffer, inspector: p.inspector, note: p.note || '', fotos: p.photo_refs || [] } }];"
+      },
+      "id": "78dd1dae-c122-41b4-925b-a1d8b5b93c0a"
+    },
+    {
+      "name": "Entscheidung?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        5280,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4b71cce5-7bf5-46e1-8c23-9d6a269c192a",
+                    "leftValue": "={{ $json.entscheidung }}",
+                    "rightValue": "annehmen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "annehmen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "297bfee2-3e8c-4279-8378-d92d66958597",
+                    "leftValue": "={{ $json.entscheidung }}",
+                    "rightValue": "Grenzfall",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Grenzfall"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "41c70e91-b22a-4447-97a7-793c23d0b776",
+                    "leftValue": "={{ $json.entscheidung }}",
+                    "rightValue": "ablehnen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ablehnen"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0eef76de-8bef-48bc-8991-525b39881088"
+    },
+    {
+      "name": "Aufgabe: Grenzfall",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5520,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'grenzfall', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Grenzfall entscheiden und begründen', role: 'Kundenservice', url: $execution.resumeFormUrl, info: 'Zustand: ' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.zustand, context: {} }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "17902bba-b3d8-4f88-accf-5a84e1382b75"
+    },
+    {
+      "name": "Grenzfall entscheiden und begründen",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        5760,
+        200
+      ],
+      "webhookId": "971b6d39-03dd-43bd-98b5-31db4e26bec8",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Grenzfall entscheiden und begründen",
+        "formDescription": "=<b>Retoure {{ $('Retoure übernehmen').first().json.retourenId }}</b><br>Zustand laut Lager: <b>{{ $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.zustand }}</b> – {{ $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.grund }}<br>Prüfer:in: {{ $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.inspector }} · Notiz: {{ $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.note || '–' }} · Fotos: {{ $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.fotos.join(', ') || '–' }}<br>Grund der Kundin/des Kunden: {{ $('Retoure übernehmen').first().json.grund }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Entscheidung",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Annehmen"
+                  },
+                  {
+                    "option": "Ablehnen"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Bearbeiter",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Begründung",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "54e0ca47-65f7-4053-a4fc-d0af1dd97bd9"
+    },
+    {
+      "name": "Aufgabe erledigt: Grenzfall",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6000,
+        200
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Grenzfall').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Grenzfall entscheiden und begründen').last().json }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "0576e144-bdcf-42f9-a860-d049865810be"
+    },
+    {
+      "name": "Annehmen?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        6240,
+        200
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "8174a1ca-6ad6-4f8b-abbc-441a7bb917f2",
+                    "leftValue": "={{ $('Grenzfall entscheiden und begründen').last().json['Entscheidung'] }}",
+                    "rightValue": "Annehmen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ja"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "132e3cd5-a2c9-41d7-a31a-9c92dd994b29",
+                    "leftValue": "={{ $('Grenzfall entscheiden und begründen').last().json['Entscheidung'] }}",
+                    "rightValue": "Ablehnen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "nein"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3ebc00fe-3e9c-4f12-a7ff-f81fcd95caf3"
+    },
+    {
+      "name": "Status: Retoure abgelehnt (nach Prüfung)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6480,
+        440.00000000000006
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.abgelehnt', payload: { grund: $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.entscheidung === 'ablehnen' ? $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.grund : 'Grenzfall: ' + $('Grenzfall entscheiden und begründen').last().json['Begründung'] }, bemerkung: '' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "4cfc1b4a-f5eb-4fce-9d2c-a6efcb50b69c"
+    },
+    {
+      "name": "Ende: Retoure nach Prüfung abgelehnt",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        6720,
+        440.00000000000006
+      ],
+      "parameters": {},
+      "id": "048a169e-051d-425a-8831-0f0737af9112"
+    },
+    {
+      "name": "Status: Retoure angenommen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.angenommen', payload: { entschieden_durch: $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.entscheidung === 'annehmen' ? 'dmn' : $('Grenzfall entscheiden und begründen').last().json['Bearbeiter'] }, bemerkung: '' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "d57f95c1-9fe2-4e2f-b0dc-7e24dbc34528"
+    },
+    {
+      "name": "Rückerstattung beauftragen (Zahlung)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6720,
+        -160.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/refunds",
+        "options": {
+          "timeout": 10000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $('Retoure übernehmen').first().json.retourenId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ retouren_id: $('Retoure übernehmen').first().json.retourenId, betrag: $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.erstattungsbetrag }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "id": "a6a0650e-4268-4e81-a544-8ffa83af547e"
+    },
+    {
+      "name": "Status: Erstattung abgeschlossen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6960,
+        -160.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'erstattung.abgeschlossen', payload: { betrag: $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.erstattungsbetrag, art: 'ZAHLUNG' }, bemerkung: 'Transaktion ' + $('Rückerstattung beauftragen (Zahlung)').last().json.transaktions_id }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "f4609d9d-8423-4b3f-ba93-87eb8492e480"
+    },
+    {
+      "name": "Aufgabe: ERP-Buchung",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6720,
+        160.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'erp', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Bestand im ERP zurückbuchen', role: 'Buchhaltung', url: $execution.resumeFormUrl, info: $('Retoure übernehmen').first().json.artikel.map(a => a.sku + ';' + a.menge + ';' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.bestandsart).join(' / '), context: {} }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "195ff36e-86da-4117-bc23-e51556b85dcb"
+    },
+    {
+      "name": "Bestand im ERP zurückbuchen",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        6960,
+        160.0
+      ],
+      "webhookId": "8f531635-b16f-4c5e-8295-3f5d4ad37bca",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Bestand im ERP zurückbuchen",
+        "formDescription": "=<b>Retoure {{ $('Retoure übernehmen').first().json.retourenId }}</b> im ERP zurückbuchen: <a href=\"https://anhe0003.github.io/this-and-that/ERP_Bestandsbuchung.html\" target=\"_blank\">ERP-Bestandsbuchung öffnen</a><br><br>Retoure-ID: <b>{{ $('Retoure übernehmen').first().json.retourenId }}</b><br>Bestellnummer: {{ $('Retoure übernehmen').first().json.bestellNr }}<br>Lagerort: KA-RET-01<br>Buchungsdatum: {{ $now.toFormat('yyyy-MM-dd') }}<br>Positionsliste (SKU;Menge;Bestandsart):<br><b>{{ $('Retoure übernehmen').first().json.artikel.map(a => a.sku + ';' + a.menge + ';' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.bestandsart).join('<br>') }}</b><br><br>Vorher im Buchungsjournal prüfen, ob die Retoure schon gebucht ist (keine Doppelbuchung).",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Ergebnis",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Gebucht"
+                  },
+                  {
+                    "option": "War bereits gebucht"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Bearbeiter",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Bemerkung",
+              "fieldType": "textarea",
+              "requiredField": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fd1dfb9c-d642-4ab1-a050-12ea5de86559"
+    },
+    {
+      "name": "Aufgabe erledigt: ERP-Buchung",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7200,
+        160.0
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: ERP-Buchung').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Bestand im ERP zurückbuchen').last().json }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "baf5b741-657e-47da-b918-a58b413130fb"
+    },
+    {
+      "name": "Erstattung und Buchung erledigt (Join)",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        7440,
+        0
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "c15f7177-f5ae-48d0-a91a-3b60a10cfa7e"
+    },
+    {
+      "name": "Ende: Retoure abgeschlossen",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        7680,
+        0
+      ],
+      "parameters": {},
+      "id": "35b1775a-4c44-4023-b38c-4f98891fd220"
+    },
+    {
+      "name": "Störung: Retoure anlegen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'anlegen', service: 'Retouren-Service',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
+      },
+      "id": "80287fc9-0eda-4f15-9b71-80b83dbf13e7"
+    },
+    {
+      "name": "Störung: Bestelldaten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'bestelldaten', service: 'Workflow-Gateway / ERP/CRM',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
+      },
+      "id": "10242fe4-84dc-4f68-aacb-b07d0d54430e"
+    },
+    {
+      "name": "Störung: Label",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'label', service: 'Versanddienstleister',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
+      },
+      "id": "0e0be97c-a0c5-4da3-95a7-a9d5de000b41"
+    },
+    {
+      "name": "Störung: Erstattung",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6720,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'erstattung', service: 'Zahlungsdienstleister',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
+      },
+      "id": "3f0f5009-59a4-483f-aabd-0eabab114c4f"
+    },
+    {
+      "name": "Aufgabe: Störung klären",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        1100.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8003/tasks",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'stoerung-' + $json.schritt, retouren_id: ($('Retoure übernehmen').isExecuted ? $('Retoure übernehmen').first().json.retourenId : null), title: 'Störung klären', role: 'IT', url: $execution.resumeFormUrl, info: $json.service + ' nicht erreichbar: ' + $json.fehler, context: { schritt: $json.schritt, service: $json.service, fehler: $json.fehler } }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "7d3061ea-99ee-418b-90fc-6339d645eb0a"
+    },
+    {
+      "name": "Störung klären",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3360,
+        1100.0
+      ],
+      "webhookId": "b928b589-adf8-4eb0-8d29-584d555f9bd0",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Störung klären",
+        "formDescription": "=<b>{{ $('Aufgabe: Störung klären').last().json.context.service }}</b> ist nach 3 Versuchen nicht erreichbar.<br>Fehler: {{ $('Aufgabe: Störung klären').last().json.context.fehler }}<br><br>Service prüfen bzw. Betreiber informieren. „Erneut versuchen“ wiederholt den Schritt (Label und Zahlung idempotent über die Retouren-ID).",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Entscheidung",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Erneut versuchen"
+                  },
+                  {
+                    "option": "Vorgang abbrechen"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Bemerkung",
+              "fieldType": "textarea",
+              "requiredField": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4c0e58d1-cdae-4843-91eb-143acffae0bf"
+    },
+    {
+      "name": "Aufgabe erledigt: Störung",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        1100.0
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Störung klären').last().json.key }}/complete",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Störung klären').last().json }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "777fbfa1-e121-48dd-9976-cf52893405e8"
+    },
+    {
+      "name": "Wie weiter nach Störung?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3840,
+        1100.0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4b5146fd-2ad8-4353-87d9-da76d20e79f9",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "rightValue": "anlegen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Retoure anlegen wiederholen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "2174e2aa-f323-4e65-a099-b3eafa3fe208",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "rightValue": "bestelldaten",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Bestelldaten wiederholen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "909112d6-90f0-4a94-b826-1db0d4a34081",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "rightValue": "label",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Label wiederholen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "bdc8017c-fc77-42d8-807f-7232713893a6",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "rightValue": "erstattung",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Erstattung wiederholen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "781203d5-7139-4ef0-b473-55dcde5c80b7",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "rightValue": "abbrechen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "abbrechen"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4e774d1a-6d19-45b8-960a-1c93fe7d3fd8"
+    },
+    {
+      "name": "Status: Retoure storniert (Störung)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4080,
+        1300.0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8004/workflow/retouren/{{ $('Retoure übernehmen').first().json.retourenId }}/status",
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.storniert', payload: { grund: 'Abbruch nach Störung: ' + $('Aufgabe: Störung klären').last().json.context.service }, bemerkung: '' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "id": "9eada876-5f4a-48db-87ea-92a939d74fa6"
+    },
+    {
+      "name": "Ende: Vorgang wegen Störung abgebrochen",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4320,
+        1300.0
+      ],
+      "parameters": {},
+      "id": "9b8749dd-1305-4cf9-8cb2-56fc226e9ae4"
+    },
+    {
+      "name": "Notiz 62",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3100,
+        880.0
+      ],
+      "parameters": {
+        "content": "### Störungsbehandlung\nKritische Service-Aufrufe: 3 Versuche (2 s Abstand), danach Fehlerausgang → Aufgabe „Störung klären“ → erneut versuchen oder abbrechen.\nStatus-Events über das Gateway sind best effort (Prozess läuft weiter).",
+        "width": 900,
+        "height": 180,
+        "color": 3
+      },
+      "id": "6974d5df-8f7c-4d5a-9d15-5f5b45eecde7"
+    }
+  ],
+  "connections": {
+    "Retouren-E-Mail eingegangen": {
+      "main": [
+        [
+          {
+            "node": "Mail aufbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mail aufbereiten": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe: Mail erfassen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: Mail erfassen": {
+      "main": [
+        [
+          {
+            "node": "Retoureninformation aus Mail erfassen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retoureninformation aus Mail erfassen": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: Mail erfassen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: Mail erfassen": {
+      "main": [
+        [
+          {
+            "node": "Retoure anlegen (Retouren-Service)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retoure anlegen (Retouren-Service)": {
+      "main": [
+        [
+          {
+            "node": "Ende: an Retourenprozess übergeben (retoure.registriert)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Störung: Retoure anlegen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retoure registriert (Event)": {
+      "main": [
+        [
+          {
+            "node": "Retoure übernehmen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retoure übernehmen": {
+      "main": [
+        [
+          {
+            "node": "Bisherige Retouren abrufen (Retourenakte)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bisherige Retouren abrufen (Retourenakte)": {
+      "main": [
+        [
+          {
+            "node": "Dublette prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Störung: Bestelldaten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dublette prüfen": {
+      "main": [
+        [
+          {
+            "node": "Bestell- und Kundendaten abrufen (ERP/CRM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bestell- und Kundendaten abrufen (ERP/CRM)": {
+      "main": [
+        [
+          {
+            "node": "Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Störung: Bestelldaten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)": {
+      "main": [
+        [
+          {
+            "node": "Freigabeergebnis?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Freigabeergebnis?": {
+      "main": [
+        [
+          {
+            "node": "Retourenlabel und Trackingnummer erzeugen (Versand)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aufgabe: Auffällige Retoure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: Retoure abgelehnt (vor Versand)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: Auffällige Retoure": {
+      "main": [
+        [
+          {
+            "node": "Auffällige Retoure prüfen und entscheiden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auffällige Retoure prüfen und entscheiden": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: Auffällige Retoure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: Auffällige Retoure": {
+      "main": [
+        [
+          {
+            "node": "Freigeben?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Freigeben?": {
+      "main": [
+        [
+          {
+            "node": "Retourenlabel und Trackingnummer erzeugen (Versand)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: Retoure abgelehnt (vor Versand)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Retoure abgelehnt (vor Versand)": {
+      "main": [
+        [
+          {
+            "node": "Ende: Retoure vor Versand abgelehnt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retourenlabel und Trackingnummer erzeugen (Versand)": {
+      "main": [
+        [
+          {
+            "node": "Status: Label bereitgestellt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Störung: Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Label bereitgestellt": {
+      "main": [
+        [
+          {
+            "node": "Auf Wareneingang warten lassen (Korrelation)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auf Wareneingang warten lassen (Korrelation)": {
+      "main": [
+        [
+          {
+            "node": "Auf Wareneingang warten (Prüffrist 30 Tage)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auf Wareneingang warten (Prüffrist 30 Tage)": {
+      "main": [
+        [
+          {
+            "node": "Wareneingang oder Frist?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wareneingang oder Frist?": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe: Ware prüfen (Scanner-App)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aufgabe: Offene Retoure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: Offene Retoure": {
+      "main": [
+        [
+          {
+            "node": "Offene Retoure prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Offene Retoure prüfen": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: Offene Retoure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: Offene Retoure": {
+      "main": [
+        [
+          {
+            "node": "Weiter warten?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weiter warten?": {
+      "main": [
+        [
+          {
+            "node": "Auf Wareneingang warten lassen (Korrelation)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: Retoure storniert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Retoure storniert": {
+      "main": [
+        [
+          {
+            "node": "Ende: Retoure storniert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: Ware prüfen (Scanner-App)": {
+      "main": [
+        [
+          {
+            "node": "Auf Prüfergebnis warten lassen (Korrelation)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auf Prüfergebnis warten lassen (Korrelation)": {
+      "main": [
+        [
+          {
+            "node": "Auf Prüfergebnis warten (gRPC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auf Prüfergebnis warten (gRPC)": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: Ware prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: Ware prüfen": {
+      "main": [
+        [
+          {
+            "node": "Annahme regelbasiert bewerten (Regeltabelle)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Annahme regelbasiert bewerten (Regeltabelle)": {
+      "main": [
+        [
+          {
+            "node": "Entscheidung?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entscheidung?": {
+      "main": [
+        [
+          {
+            "node": "Status: Retoure angenommen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aufgabe: Grenzfall",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: Retoure abgelehnt (nach Prüfung)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: Grenzfall": {
+      "main": [
+        [
+          {
+            "node": "Grenzfall entscheiden und begründen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Grenzfall entscheiden und begründen": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: Grenzfall",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: Grenzfall": {
+      "main": [
+        [
+          {
+            "node": "Annehmen?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Annehmen?": {
+      "main": [
+        [
+          {
+            "node": "Status: Retoure angenommen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: Retoure abgelehnt (nach Prüfung)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Retoure abgelehnt (nach Prüfung)": {
+      "main": [
+        [
+          {
+            "node": "Ende: Retoure nach Prüfung abgelehnt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Retoure angenommen": {
+      "main": [
+        [
+          {
+            "node": "Rückerstattung beauftragen (Zahlung)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Aufgabe: ERP-Buchung",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rückerstattung beauftragen (Zahlung)": {
+      "main": [
+        [
+          {
+            "node": "Status: Erstattung abgeschlossen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Störung: Erstattung",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: ERP-Buchung": {
+      "main": [
+        [
+          {
+            "node": "Bestand im ERP zurückbuchen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bestand im ERP zurückbuchen": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: ERP-Buchung",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Erstattung abgeschlossen": {
+      "main": [
+        [
+          {
+            "node": "Erstattung und Buchung erledigt (Join)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: ERP-Buchung": {
+      "main": [
+        [
+          {
+            "node": "Erstattung und Buchung erledigt (Join)",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Erstattung und Buchung erledigt (Join)": {
+      "main": [
+        [
+          {
+            "node": "Ende: Retoure abgeschlossen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Störung: Retoure anlegen": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe: Störung klären",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Störung: Bestelldaten": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe: Störung klären",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Störung: Label": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe: Störung klären",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Störung: Erstattung": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe: Störung klären",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe: Störung klären": {
+      "main": [
+        [
+          {
+            "node": "Störung klären",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Störung klären": {
+      "main": [
+        [
+          {
+            "node": "Aufgabe erledigt: Störung",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aufgabe erledigt: Störung": {
+      "main": [
+        [
+          {
+            "node": "Wie weiter nach Störung?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wie weiter nach Störung?": {
+      "main": [
+        [
+          {
+            "node": "Retoure anlegen (Retouren-Service)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Bisherige Retouren abrufen (Retourenakte)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retourenlabel und Trackingnummer erzeugen (Versand)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rückerstattung beauftragen (Zahlung)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: Retoure storniert (Störung)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: Retoure storniert (Störung)": {
+      "main": [
+        [
+          {
+            "node": "Ende: Vorgang wegen Störung abgebrochen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
