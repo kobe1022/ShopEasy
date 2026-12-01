@@ -26,9 +26,10 @@ digraph A {
       forms [label="Formulare\n(User Tasks)", fillcolor="#dbeafe", color="#2563eb"];
       ewf [label="Fehler-Workflow", fillcolor="#fee2e2", color="#dc2626"];
     }
-    mock [label="Mock-Backend :8003\nERP/CRM · Versand · Zahlung\nTasklist", fillcolor="#dcfce7", color="#059669"];
+    mock [label="Mock-Backend :8003\nERP/CRM · Versand · Zahlung\nDemo-Steuerung", fillcolor="#dcfce7", color="#059669"];
   }
 
+  trello [label="Trello-Board\nOffen · Erledigt", fillcolor="#dbeafe", color="#2563eb"];
   ma [label="Mitarbeitende\nKundenservice · Lager\nBuchhaltung · IT", shape=ellipse, fillcolor="#dbeafe", color="#2563eb"];
   erpfe [label="ERP-Frontend (Web)", fillcolor="#f3f4f6"];
 
@@ -45,7 +46,8 @@ digraph A {
   gw -> wf [label="Start-Webhook /\nResume-URL", color="#ea580c", penwidth=1.5];
   wf -> gw [label="Status, Dubletten,\nKorrelation"];
   gw -> mq [label="6 Workflow-Events"];
-  wf -> mock [label="Bestellung, Label,\nErstattung, Aufgaben"];
-  wf -> rules [dir=none]; wf -> forms [dir=both]; ewf -> mock [color="#dc2626"];
-  ma -> mock [label="Tasklist"]; ma -> forms; ma -> scan; ma -> erpfe [label="Buchung"];
+  wf -> mock [label="Bestellung, Label,\nErstattung"];
+  wf -> trello [label="Karten anlegen /\nverschieben"];
+  wf -> rules [dir=none]; wf -> forms [dir=both]; ewf -> trello [color="#dc2626"];
+  ma -> trello [label="Aufgaben"]; ma -> forms; ma -> scan; ma -> erpfe [label="Buchung"];
 }

@@ -43,7 +43,8 @@ fi
 cat <<'T'
 
 Erreichbar:
-  Tasklist + Stoerungen   http://127.0.0.1:8003
+  Demo-Steuerung          http://127.0.0.1:8003  (Stoerungen, Labels, Erstattungen)
+  Aufgaben                Trello-Board
   Retouren-Service        http://127.0.0.1:8002/docs
   Workflow-Gateway        http://127.0.0.1:8004/docs
   Mock-Marktplatz         http://127.0.0.1:8001/docs

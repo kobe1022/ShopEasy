@@ -10,12 +10,12 @@
         -620
       ],
       "parameters": {
-        "content": "## ShopEasy Retourenprozess (Soll, Sprint 4)\nn8n = Workflow-Engine · Tasklist: http://127.0.0.1:8003\n\n**Start:** Event `retoure.registriert` (RabbitMQ) → Workflow-Gateway → Webhook. Kanäle Webshop, Amazon, Zalando (Retouren-Service) und E-Mail (Gmail → Erfassung → Retouren-Service).\n**Warten auf Lager:** gRPC-Scanner → Event → Gateway → Resume-URL (Korrelation über Retouren-ID).\n**Status:** über das Gateway in die Retourenakte + Status-Event an RabbitMQ.\n**Fehler:** Retry 3× → Fehlerausgang → Aufgabe „Störung klären“.",
+        "content": "## ShopEasy Retourenprozess (Soll, Sprint 4)\nn8n = Workflow-Engine · Aufgaben: Trello-Board (Listen Offen/Erledigt) · Demo-Steuerung: http://127.0.0.1:8003\n\n**Start:** Event `retoure.registriert` (RabbitMQ) → Workflow-Gateway → Webhook. Kanäle Webshop, Amazon, Zalando (Retouren-Service) und E-Mail (Gmail → Erfassung → Retouren-Service).\n**Warten auf Lager:** gRPC-Scanner → Event → Gateway → Resume-URL (Korrelation über Retouren-ID).\n**Status:** über das Gateway in die Retourenakte + Status-Event an RabbitMQ.\n**Fehler:** Retry 3× → Fehlerausgang → Aufgabe „Störung klären“.",
         "width": 980,
         "height": 260,
         "color": 5
       },
-      "id": "7614abb7-2c23-476f-b5af-2d18b54727bd"
+      "id": "634a2708-dca0-4e05-9c20-db81b8d815cd"
     },
     {
       "name": "Retouren-E-Mail eingegangen",
@@ -39,7 +39,7 @@
         },
         "options": {}
       },
-      "id": "6b2c221e-1ba5-4ba1-a9f0-28d27d2ec2a9"
+      "id": "d3ce971b-2d45-474e-9438-723f1582a332"
     },
     {
       "name": "Mail aufbereiten",
@@ -52,30 +52,28 @@
       "parameters": {
         "jsCode": "// E-Mail fuer die Sachbearbeitung aufbereiten (Sprint 5: KI-Agent extrahiert die Angaben)\nconst m = $input.first().json;\nconst from = typeof m.from === 'string' ? m.from : (m.from?.text || m.from?.value?.[0]?.address || '');\nconst treffer = from.match(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/);\nconst text = (m.text || m.textPlain || (m.html || m.textHtml || '').replace(/<[^>]+>/g, ' ') || m.snippet || '').trim();\nreturn [{ json: {\n  absender: from,\n  absenderEmail: treffer ? treffer[0] : '',\n  betreff: m.subject || '(ohne Betreff)',\n  text: text.slice(0, 2000),\n} }];"
       },
-      "id": "d34d4709-f7a1-42dd-9ace-17e499596ed6"
+      "id": "5fbe7f36-af34-4dff-8305-e38e754d0fb7"
     },
     {
       "name": "Aufgabe: Mail erfassen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         -240,
         500.0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'erfassen', retouren_id: null, title: 'Retoureninformation aus Mail erfassen', role: 'Kundenservice', url: $execution.resumeFormUrl, info: 'Von: ' + $('Mail aufbereiten').first().json.absender + ' · ' + $('Mail aufbereiten').first().json.betreff, context: {} }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[Kundenservice] Retoureninformation aus Mail erfassen – ' + (null || 'neu') }}",
+        "description": "={{ 'Von: ' + $('Mail aufbereiten').first().json.absender + ' · ' + $('Mail aufbereiten').first().json.betreff + '\\n\\n**Formular zum Bearbeiten:** ' + $execution.resumeFormUrl + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "c5a8a7cf-ce7e-4451-8317-83d460605c1c"
+      "id": "66783b71-9371-49a8-b1d2-49bea5c6f80c"
     },
     {
       "name": "Retoureninformation aus Mail erfassen",
@@ -85,7 +83,7 @@
         0,
         500.0
       ],
-      "webhookId": "f128f739-10a1-499b-a467-130f787b6178",
+      "webhookId": "89178c91-efa9-4466-830a-4c962dbc8a98",
       "parameters": {
         "resume": "form",
         "formTitle": "Retoureninformation aus Mail erfassen",
@@ -125,31 +123,34 @@
         },
         "options": {}
       },
-      "id": "19ee6c47-d4f9-419e-9c6e-6eb68fdf5ade"
+      "id": "9c795999-ab78-40b5-b2ba-1998e44ac08e"
     },
     {
       "name": "Aufgabe erledigt: Mail erfassen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         240,
         500.0
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Mail erfassen').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: Mail erfassen').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Retoureninformation aus Mail erfassen').last().json }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: Mail erfassen').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Retoureninformation aus Mail erfassen').last().json || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "1de00d40-9eec-4d1c-b1a0-910f6bb9e879"
+      "id": "4c3f2eed-3004-4c42-b320-c21136619df6"
     },
     {
       "name": "Retoure anlegen (Retouren-Service)",
@@ -173,7 +174,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueErrorOutput",
-      "id": "8944b3eb-3a6e-4f91-8fdf-28f40d38c70a"
+      "id": "f0dce11f-e4c3-4e13-8561-d1be9d9dd774"
     },
     {
       "name": "Ende: an Retourenprozess übergeben (retoure.registriert)",
@@ -184,7 +185,7 @@
         500.0
       ],
       "parameters": {},
-      "id": "ffbb976f-621d-45a2-913e-51907756e25f"
+      "id": "ee83410a-79c8-4122-be23-ae0be7cbe708"
     },
     {
       "name": "Retoure registriert (Event)",
@@ -194,13 +195,13 @@
         240,
         0
       ],
-      "webhookId": "628ff5d6-24ae-4c19-925d-2d061333ed18",
+      "webhookId": "0facfd71-8462-4a3b-8d67-eccb7bb0fe95",
       "parameters": {
         "httpMethod": "POST",
         "path": "retoure-gestartet",
         "options": {}
       },
-      "id": "7efa738d-6101-4f65-b636-40e575514cfe"
+      "id": "72482456-0080-4261-aba2-4f3a6c405245"
     },
     {
       "name": "Retoure übernehmen",
@@ -213,7 +214,7 @@
       "parameters": {
         "jsCode": "// Retourenvorgang aus der Retourenakte (vom Workflow-Gateway beim Event retoure.registriert gesendet)\nconst r = $input.first().json.body || $input.first().json;\nreturn [{ json: {\n  retourenId: r.retouren_id,\n  kanal: r.kanal,\n  bestellNr: r.bestell_nr,\n  kundeEmail: r.kunde_email,\n  grund: r.grund_text,\n  artikel: r.artikel || [],\n  gemeldetAm: r.gemeldet_am || null,\n  geliefertAm: r.geliefert_am || null,\n  gestartetAm: new Date().toISOString(),\n} }];"
       },
-      "id": "e9f3a5f5-9db0-4c71-88b0-1baa6c5101be"
+      "id": "c9f337a1-9c09-4f2f-8b43-6c120ac3cf41"
     },
     {
       "name": "Bisherige Retouren abrufen (Retourenakte)",
@@ -235,7 +236,7 @@
       "waitBetweenTries": 2000,
       "onError": "continueErrorOutput",
       "alwaysOutputData": true,
-      "id": "4f157072-1d19-4b6e-ae92-1f43bc1d8b8e"
+      "id": "c8aa955b-6eca-4255-806e-6143df654c33"
     },
     {
       "name": "Dublette prüfen",
@@ -248,7 +249,7 @@
       "parameters": {
         "jsCode": "const c = $('Retoure übernehmen').first().json;\nconst andere = $input.all().map(i => i.json).filter(r => r.retouren_id && r.retouren_id !== c.retourenId\n  && !['ABGELEHNT', 'STORNIERT'].includes(r.status));\nreturn [{ json: { dublette: andere.length > 0, andereRetouren: andere.map(r => r.retouren_id) } }];"
       },
-      "id": "b5333607-92b3-476a-8164-d7f3836ff506"
+      "id": "428399f3-1cab-4e86-9589-bfdadc72ce5b"
     },
     {
       "name": "Bestell- und Kundendaten abrufen (ERP/CRM)",
@@ -269,7 +270,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueErrorOutput",
-      "id": "c382cfbb-1d8f-4969-bef9-5000061aa872"
+      "id": "5a338d33-0d41-4fdd-b501-72a57f37b8b6"
     },
     {
       "name": "Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)",
@@ -282,7 +283,7 @@
       "parameters": {
         "jsCode": "// Entscheidungstabelle \"Freigabe\" (entspricht DMN, Hit Policy PRIORITY:\n// abzulehnen > manuelle Prüfung > freigegeben). Nicht berechtigt -> nie freigegeben,\n// Risiko auffaellig -> manuelle Pruefung, nie automatische Ablehnung.\nconst c = $('Retoure übernehmen').first().json;\nconst bestellung = $input.first().json;\nconst dub = $('Dublette prüfen').last().json;\n\nconst bestellt = Object.fromEntries((bestellung.artikel || []).map(a => [a.sku, a]));\nconst zurueck = c.artikel || [];\nconst unbekannt = zurueck.filter(a => !bestellt[a.sku]).map(a => a.sku);\nconst ausgeschlossen = zurueck.filter(a => bestellt[a.sku] && bestellt[a.sku].retournierbar === false).map(a => a.sku);\nconst betrag = zurueck.reduce((s, a) => s + (bestellt[a.sku] ? bestellt[a.sku].preis * a.menge : 0), 0);\n// Frist = Tage zwischen Lieferung und Anmeldung. Lieferdatum aus der Retourenakte\n// (Marktplatz-Meldung), sonst aus dem ERP; Anmeldedatum aus der Akte, sonst heute.\nconst lieferung = new Date(c.geliefertAm || bestellung.geliefert_am);\nconst anmeldung = c.gemeldetAm ? new Date(c.gemeldetAm) : new Date();\nconst tage = Math.floor((anmeldung.getTime() - lieferung.getTime()) / 86400000);\n\nconst d = {\n  dublette: dub.dublette,\n  tageSeitLieferung: tage,\n  ausgeschlosseneArtikel: ausgeschlossen.length,\n  unbekannteArtikel: unbekannt.length,\n  retourenquote: bestellung.kunde.retourenquote,\n  retouren30Tage: bestellung.kunde.retouren_30_tage,\n  fruehereAblehnungen: bestellung.kunde.fruehere_ablehnungen,\n  warenwert: Math.round(betrag * 100) / 100,\n};\n\nconst tabelle = [\n  // Berechtigung\n  { regel: 'R1', wenn: d => d.dublette,                   ergebnis: 'abzulehnen', grund: 'Dublette – zur Bestellung läuft bereits eine Retoure' },\n  { regel: 'R2', wenn: d => d.tageSeitLieferung > 30,     ergebnis: 'abzulehnen', grund: 'Rückgabefrist von 30 Tagen überschritten' },\n  { regel: 'R3', wenn: d => d.ausgeschlosseneArtikel > 0, ergebnis: 'abzulehnen', grund: 'Artikel ist von der Rückgabe ausgeschlossen' },\n  // Missbrauchsindikatoren / Auffaelligkeiten\n  { regel: 'R4', wenn: d => d.unbekannteArtikel > 0,      ergebnis: 'manuelle Prüfung', grund: 'Artikel nicht in der Bestellung gefunden' },\n  { regel: 'R5', wenn: d => d.retourenquote > 0.5,        ergebnis: 'manuelle Prüfung', grund: 'Retourenquote über 50 %' },\n  { regel: 'R6', wenn: d => d.retouren30Tage >= 3,        ergebnis: 'manuelle Prüfung', grund: 'Häufung: ≥ 3 Retouren in 30 Tagen' },\n  { regel: 'R7', wenn: d => d.fruehereAblehnungen >= 2,   ergebnis: 'manuelle Prüfung', grund: '≥ 2 frühere Ablehnungen' },\n  { regel: 'R8', wenn: d => d.warenwert > 500,            ergebnis: 'manuelle Prüfung', grund: 'Warenwert über 500 €' },\n  // Standard\n  { regel: 'R9', wenn: d => true,                         ergebnis: 'freigegeben', grund: 'Berechtigt, keine Risikoindikatoren' },\n];\n\nconst treffer = tabelle.filter(r => r.wenn(d));\nconst ergebnis = ['abzulehnen', 'manuelle Prüfung', 'freigegeben'].find(e => treffer.some(t => t.ergebnis === e));\nconst gruende = treffer.filter(t => t.ergebnis === ergebnis).map(t => `${t.regel}: ${t.grund}`);\n\nreturn [{ json: { ergebnis, gruende, gruendeText: gruende.join(' | '), eingaben: d,\n  erstattungsbetrag: d.warenwert, preise: Object.fromEntries(Object.values(bestellt).map(a => [a.sku, a.preis])) } }];"
       },
-      "id": "d742136a-82fa-4626-87d5-2d664b73111c"
+      "id": "7b3cdec0-c05a-4696-bc9c-996a3020b082"
     },
     {
       "name": "Freigabeergebnis?",
@@ -305,7 +306,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "6a06455d-df06-4480-92bb-2f3af5b6fdd9",
+                    "id": "6e2c1dfa-0efa-4168-b978-fad976d0054c",
                     "leftValue": "={{ $json.ergebnis }}",
                     "rightValue": "freigegeben",
                     "operator": {
@@ -329,7 +330,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "c648d5ee-7416-4670-8e5f-6b5adc01fe02",
+                    "id": "fdcde03c-8b7f-4fc2-b4d7-6d02b0ce232e",
                     "leftValue": "={{ $json.ergebnis }}",
                     "rightValue": "manuelle Prüfung",
                     "operator": {
@@ -353,7 +354,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "45ba1937-40e6-47c1-9789-95475229ae51",
+                    "id": "a599190c-ffb9-4b33-a20f-e5d0b3351d3f",
                     "leftValue": "={{ $json.ergebnis }}",
                     "rightValue": "abzulehnen",
                     "operator": {
@@ -371,30 +372,28 @@
         },
         "options": {}
       },
-      "id": "cedd10fe-3bc5-4a16-9e23-3fa559b47e3c"
+      "id": "9164877c-5f49-4d99-bab0-319b32ecc396"
     },
     {
       "name": "Aufgabe: Auffällige Retoure",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         1920,
         200
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'auffaellig', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Auffällige Retoure prüfen und entscheiden', role: 'Kundenservice', url: $execution.resumeFormUrl, info: $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.gruendeText, context: {} }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[Kundenservice] Auffällige Retoure prüfen und entscheiden – ' + ($('Retoure übernehmen').first().json.retourenId || 'neu') }}",
+        "description": "={{ $('Berechtigung & Missbrauchsrisiko bewerten (Regeltabelle)').last().json.gruendeText + '\\n\\n**Formular zum Bearbeiten:** ' + $execution.resumeFormUrl + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "d6fe164e-2401-433e-aa02-defc9a6acfd6"
+      "id": "c5277872-20e7-4b3e-9c12-f4a24e7ec114"
     },
     {
       "name": "Auffällige Retoure prüfen und entscheiden",
@@ -404,7 +403,7 @@
         2160,
         200
       ],
-      "webhookId": "c7393c28-88b5-412a-a786-335d07589c32",
+      "webhookId": "b8b0e834-399a-47b8-afdb-33d76f4c27ea",
       "parameters": {
         "resume": "form",
         "formTitle": "Auffällige Retoure prüfen und entscheiden",
@@ -435,31 +434,34 @@
         },
         "options": {}
       },
-      "id": "55f20188-d455-4b18-9b53-eed1b6f17359"
+      "id": "6490950c-f1de-4754-a8e4-f1a08b8f4782"
     },
     {
       "name": "Aufgabe erledigt: Auffällige Retoure",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         2400,
         200
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Auffällige Retoure').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: Auffällige Retoure').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Auffällige Retoure prüfen und entscheiden').last().json }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: Auffällige Retoure').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Auffällige Retoure prüfen und entscheiden').last().json || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "74c2df25-650a-440f-acd7-e3a8787d095b"
+      "id": "267eb48e-d178-43e8-a212-7b67fc40c147"
     },
     {
       "name": "Freigeben?",
@@ -482,7 +484,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "69bd8ef6-388f-4f32-ac7b-c60a0ecfbcf0",
+                    "id": "2e823a2a-1508-4316-b15c-a75eceb83f44",
                     "leftValue": "={{ $('Auffällige Retoure prüfen und entscheiden').last().json['Entscheidung'] }}",
                     "rightValue": "Freigeben",
                     "operator": {
@@ -506,7 +508,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "b50cfe57-6be9-4293-94bb-625fbb74264d",
+                    "id": "018743d9-167e-411e-ba60-20c9561aef1b",
                     "leftValue": "={{ $('Auffällige Retoure prüfen und entscheiden').last().json['Entscheidung'] }}",
                     "rightValue": "Ablehnen",
                     "operator": {
@@ -524,7 +526,7 @@
         },
         "options": {}
       },
-      "id": "5d34a8ed-ba98-4a13-ba4a-a3a1e0616917"
+      "id": "6ce7a0dd-e2e0-4acc-9bc6-05ce17b7b588"
     },
     {
       "name": "Status: Retoure abgelehnt (vor Versand)",
@@ -548,7 +550,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "9e63ee85-2505-4530-bc40-7f0bf6193586"
+      "id": "5747cfc2-9897-4f38-90cd-c169abb4967a"
     },
     {
       "name": "Ende: Retoure vor Versand abgelehnt",
@@ -559,7 +561,7 @@
         440.00000000000006
       ],
       "parameters": {},
-      "id": "84ee4411-b6ac-48cf-85b2-fbc3ddf73d40"
+      "id": "9183292a-4bde-4e83-a016-6f2994113651"
     },
     {
       "name": "Retourenlabel und Trackingnummer erzeugen (Versand)",
@@ -583,7 +585,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueErrorOutput",
-      "id": "2ae848c4-7678-4710-a764-ab0fda28d116"
+      "id": "c7d4b523-a7d3-4091-a109-c36428edca03"
     },
     {
       "name": "Status: Label bereitgestellt",
@@ -607,7 +609,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "a23f2928-b1bc-48be-bcfb-4f6f0030c31d"
+      "id": "94f19eb6-9d0d-4cb3-851f-04a8f0f60d18"
     },
     {
       "name": "Auf Wareneingang warten lassen (Korrelation)",
@@ -630,7 +632,7 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "fcd28112-ea40-4a14-8ca6-8e4d8f079f5b"
+      "id": "67e5085a-b996-4eef-b538-3ec603058bfa"
     },
     {
       "name": "Auf Wareneingang warten (Prüffrist 30 Tage)",
@@ -640,7 +642,7 @@
         3600,
         0
       ],
-      "webhookId": "0acc4b1e-c9b5-4bcb-8bc5-917e498e1497",
+      "webhookId": "653dec92-5b23-43f8-9122-0463514055d0",
       "parameters": {
         "resume": "webhook",
         "httpMethod": "POST",
@@ -650,7 +652,7 @@
         "resumeAmount": 30,
         "resumeUnit": "days"
       },
-      "id": "f2ef1bfd-83e0-4b03-b0de-edb66d8a2a9b"
+      "id": "dc85ce1d-67fe-4cbb-83d5-2a6996ef33b8"
     },
     {
       "name": "Wareneingang oder Frist?",
@@ -673,7 +675,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "893ffb1a-f191-42d1-af50-cb35dfca44b6",
+                    "id": "e3e3eaba-3ec3-48af-b140-c582c10f2148",
                     "leftValue": "={{ $json.body ? 'Wareneingang' : 'Frist' }}",
                     "rightValue": "Wareneingang",
                     "operator": {
@@ -697,7 +699,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "2223089a-599f-4391-a571-4948ff326977",
+                    "id": "60da0019-50a5-47e3-acae-c1cee85ee154",
                     "leftValue": "={{ $json.body ? 'Wareneingang' : 'Frist' }}",
                     "rightValue": "Frist",
                     "operator": {
@@ -715,30 +717,28 @@
         },
         "options": {}
       },
-      "id": "391c0c15-b96f-46c4-b62c-115da9ed2fc6"
+      "id": "0a144511-3141-44fe-ab18-a4271d1c1c97"
     },
     {
       "name": "Aufgabe: Offene Retoure",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         4080,
         -260.0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'offen', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Offene Retoure prüfen', role: 'Kundenservice', url: $execution.resumeFormUrl, info: 'Prüffrist erreicht, kein Wareneingang · Tracking ' + $('Retourenlabel und Trackingnummer erzeugen (Versand)').last().json.tracking_nr, context: {} }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[Kundenservice] Offene Retoure prüfen – ' + ($('Retoure übernehmen').first().json.retourenId || 'neu') }}",
+        "description": "={{ 'Prüffrist erreicht, kein Wareneingang · Tracking ' + $('Retourenlabel und Trackingnummer erzeugen (Versand)').last().json.tracking_nr + '\\n\\n**Formular zum Bearbeiten:** ' + $execution.resumeFormUrl + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "e5504ab7-95d2-4ed2-ad6d-4f35535bd1c3"
+      "id": "343d6c0d-b5b1-4a26-ac8f-2f59442dd146"
     },
     {
       "name": "Offene Retoure prüfen",
@@ -748,7 +748,7 @@
         4320,
         -260.0
       ],
-      "webhookId": "b3d7b7d2-11e5-4141-9ead-5ab222c37bd4",
+      "webhookId": "b5b2a60b-281c-4538-810b-48b4885a6f97",
       "parameters": {
         "resume": "form",
         "formTitle": "Offene Retoure prüfen",
@@ -779,31 +779,34 @@
         },
         "options": {}
       },
-      "id": "3ad8ded6-9461-40ef-8678-78b144dcf3d8"
+      "id": "ba8aa9a7-b94a-44d7-8a05-13cc1f955d22"
     },
     {
       "name": "Aufgabe erledigt: Offene Retoure",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         4560,
         -260.0
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Offene Retoure').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: Offene Retoure').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Offene Retoure prüfen').last().json }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: Offene Retoure').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Offene Retoure prüfen').last().json || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "54821e19-8d0d-4fed-8a84-cfddea1ed2a6"
+      "id": "c2f453cf-14e0-462f-a6e6-c603bcb83342"
     },
     {
       "name": "Weiter warten?",
@@ -826,7 +829,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "f77c0946-94ac-41ed-baa2-b7d492b89fac",
+                    "id": "3b0154a1-65ae-4d70-a787-5012687d2054",
                     "leftValue": "={{ $('Offene Retoure prüfen').last().json['Entscheidung'] }}",
                     "rightValue": "Weiter warten",
                     "operator": {
@@ -850,7 +853,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "bbce5af8-1268-452b-a53d-7d1408ae5fd2",
+                    "id": "0fbe71ee-46f4-49d7-bb1a-0d140866221d",
                     "leftValue": "={{ $('Offene Retoure prüfen').last().json['Entscheidung'] }}",
                     "rightValue": "Stornieren",
                     "operator": {
@@ -868,7 +871,7 @@
         },
         "options": {}
       },
-      "id": "1c523df4-86da-4c8c-b87a-020bc763de54"
+      "id": "e37e1db9-0692-42b9-b7e8-95114ac8eb53"
     },
     {
       "name": "Status: Retoure storniert",
@@ -892,7 +895,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "6a3a6d75-3989-47bb-9ab1-fdac9a0f88e4"
+      "id": "5cefd4e0-5b27-4021-8755-2dde8fdd75f6"
     },
     {
       "name": "Ende: Retoure storniert",
@@ -903,30 +906,28 @@
         -260.0
       ],
       "parameters": {},
-      "id": "81557030-c45c-4513-9254-3db6523f476f"
+      "id": "065be2d7-c7af-4203-a915-3c8723f1d32b"
     },
     {
       "name": "Aufgabe: Ware prüfen (Scanner-App)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         4080,
         0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'pruefen', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Ware prüfen und Zustand erfassen', role: 'Lager', url: '', info: 'In der Scanner-App erfassen: scanner_cli inspect ' + $('Retoure übernehmen').first().json.retourenId + ' <ZUSTAND> · Prüffrist ' + ($('Auf Wareneingang warten (Prüffrist 30 Tage)').last().json.body.payload ? $('Auf Wareneingang warten (Prüffrist 30 Tage)').last().json.body.payload.pruef_frist : '24 h'), context: {} }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[Lager] Ware prüfen und Zustand erfassen – ' + ($('Retoure übernehmen').first().json.retourenId || 'neu') }}",
+        "description": "={{ 'In der Scanner-App erfassen: scanner_cli inspect ' + $('Retoure übernehmen').first().json.retourenId + ' <ZUSTAND> · Prüffrist ' + ($('Auf Wareneingang warten (Prüffrist 30 Tage)').last().json.body.payload ? $('Auf Wareneingang warten (Prüffrist 30 Tage)').last().json.body.payload.pruef_frist : '24 h') + '\\n\\n**Bearbeitung in der Scanner-App** (Ergebnis kommt automatisch per gRPC)' + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "d909a1c7-e051-4156-bf9d-ccbfe138f4e6"
+      "id": "a3e60aa3-36e6-4d07-9676-d4b718f5737e"
     },
     {
       "name": "Auf Prüfergebnis warten lassen (Korrelation)",
@@ -949,7 +950,7 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "60e9000c-dfeb-4d54-bf0e-8033fd76d56f"
+      "id": "b3584e48-fa1c-4f04-b2ab-0a8c089317e9"
     },
     {
       "name": "Auf Prüfergebnis warten (gRPC)",
@@ -959,37 +960,40 @@
         4560,
         0
       ],
-      "webhookId": "9886fd59-6e96-45a5-bad1-c18eb6e9bfbd",
+      "webhookId": "857c9acb-b900-4131-ab4f-21355a11e1f9",
       "parameters": {
         "resume": "webhook",
         "httpMethod": "POST",
         "options": {}
       },
-      "id": "a56fe479-285f-4518-9d8c-feb1cec329d1"
+      "id": "e53e31a9-0a4d-4359-84b1-51d1e4813b45"
     },
     {
       "name": "Aufgabe erledigt: Ware prüfen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         4800,
         0
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Ware prüfen (Scanner-App)').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: Ware prüfen (Scanner-App)').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Auf Prüfergebnis warten (gRPC)').last().json.body.payload }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: Ware prüfen (Scanner-App)').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Auf Prüfergebnis warten (gRPC)').last().json.body.payload || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "0c67c1a7-67e1-4c58-b215-08460c0508ba"
+      "id": "9a130ee5-7fc9-43ae-bf7f-3577cd67112e"
     },
     {
       "name": "Annahme regelbasiert bewerten (Regeltabelle)",
@@ -1002,7 +1006,7 @@
       "parameters": {
         "jsCode": "// Entscheidungstabelle \"Annahme\" (entspricht DMN, Hit Policy UNIQUE).\n// Eingabe: Pruefergebnis aus dem gRPC-Wareneingang (Event pruefung.abgeschlossen)\nconst p = $('Auf Prüfergebnis warten (gRPC)').last().json.body.payload;\nconst tabelle = [\n  { zustand: 'NEUWERTIG',        entscheidung: 'annehmen',  bestandsart: 'FREI',     grund: 'Wiederverkaufsfähig' },\n  { zustand: 'GETRAGEN',         entscheidung: 'Grenzfall', bestandsart: 'BWARE',    grund: 'Gebrauchsspuren – Einzelfallentscheidung' },\n  { zustand: 'UNVOLLSTAENDIG',   entscheidung: 'Grenzfall', bestandsart: 'BWARE',    grund: 'Teile fehlen – Einzelfallentscheidung' },\n  { zustand: 'BESCHAEDIGT',      entscheidung: 'Grenzfall', bestandsart: 'GESPERRT', grund: 'Schaden – Transport- oder Gebrauchsschaden anhand der Fotos klären' },\n  { zustand: 'FALSCHER_ARTIKEL', entscheidung: 'ablehnen',  bestandsart: 'GESPERRT', grund: 'Nicht der bestellte Artikel' },\n];\nconst treffer = tabelle.find(r => r.zustand === p.condition)\n  || { zustand: p.condition, entscheidung: 'Grenzfall', bestandsart: 'GESPERRT', grund: 'Zustand unbekannt' };\nreturn [{ json: { ...treffer, inspector: p.inspector, note: p.note || '', fotos: p.photo_refs || [] } }];"
       },
-      "id": "78dd1dae-c122-41b4-925b-a1d8b5b93c0a"
+      "id": "c1971bba-512b-45dc-98a5-ccdddc6b14a4"
     },
     {
       "name": "Entscheidung?",
@@ -1025,7 +1029,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "4b71cce5-7bf5-46e1-8c23-9d6a269c192a",
+                    "id": "ffd63ac6-3063-4738-b9b8-041119428f6d",
                     "leftValue": "={{ $json.entscheidung }}",
                     "rightValue": "annehmen",
                     "operator": {
@@ -1049,7 +1053,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "297bfee2-3e8c-4279-8378-d92d66958597",
+                    "id": "79de601e-4b41-4c6a-bdd4-eb84a5e88080",
                     "leftValue": "={{ $json.entscheidung }}",
                     "rightValue": "Grenzfall",
                     "operator": {
@@ -1073,7 +1077,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "41c70e91-b22a-4447-97a7-793c23d0b776",
+                    "id": "84752e71-752e-493b-bd29-1eb803d0a53b",
                     "leftValue": "={{ $json.entscheidung }}",
                     "rightValue": "ablehnen",
                     "operator": {
@@ -1091,30 +1095,28 @@
         },
         "options": {}
       },
-      "id": "0eef76de-8bef-48bc-8991-525b39881088"
+      "id": "7c673311-041e-4c4e-96af-55eeffb3b0db"
     },
     {
       "name": "Aufgabe: Grenzfall",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         5520,
         200
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'grenzfall', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Grenzfall entscheiden und begründen', role: 'Kundenservice', url: $execution.resumeFormUrl, info: 'Zustand: ' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.zustand, context: {} }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[Kundenservice] Grenzfall entscheiden und begründen – ' + ($('Retoure übernehmen').first().json.retourenId || 'neu') }}",
+        "description": "={{ 'Zustand: ' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.zustand + '\\n\\n**Formular zum Bearbeiten:** ' + $execution.resumeFormUrl + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "17902bba-b3d8-4f88-accf-5a84e1382b75"
+      "id": "421dbd8a-d508-4d99-9734-60552102f55a"
     },
     {
       "name": "Grenzfall entscheiden und begründen",
@@ -1124,7 +1126,7 @@
         5760,
         200
       ],
-      "webhookId": "971b6d39-03dd-43bd-98b5-31db4e26bec8",
+      "webhookId": "37db0712-f8eb-44fe-9852-6d94541bee1f",
       "parameters": {
         "resume": "form",
         "formTitle": "Grenzfall entscheiden und begründen",
@@ -1160,31 +1162,34 @@
         },
         "options": {}
       },
-      "id": "54e0ca47-65f7-4053-a4fc-d0af1dd97bd9"
+      "id": "5e24f749-d170-4140-a813-9f27a780fb7a"
     },
     {
       "name": "Aufgabe erledigt: Grenzfall",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         6000,
         200
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Grenzfall').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: Grenzfall').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Grenzfall entscheiden und begründen').last().json }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: Grenzfall').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Grenzfall entscheiden und begründen').last().json || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "0576e144-bdcf-42f9-a860-d049865810be"
+      "id": "63ece5b7-40d7-40be-87ba-882b9f1c3fe7"
     },
     {
       "name": "Annehmen?",
@@ -1207,7 +1212,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "8174a1ca-6ad6-4f8b-abbc-441a7bb917f2",
+                    "id": "6ef70ed5-2dd2-4166-9459-9fa0d7e77cde",
                     "leftValue": "={{ $('Grenzfall entscheiden und begründen').last().json['Entscheidung'] }}",
                     "rightValue": "Annehmen",
                     "operator": {
@@ -1231,7 +1236,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "132e3cd5-a2c9-41d7-a31a-9c92dd994b29",
+                    "id": "1cf40325-674c-4bf9-a569-f63d12732740",
                     "leftValue": "={{ $('Grenzfall entscheiden und begründen').last().json['Entscheidung'] }}",
                     "rightValue": "Ablehnen",
                     "operator": {
@@ -1249,7 +1254,7 @@
         },
         "options": {}
       },
-      "id": "3ebc00fe-3e9c-4f12-a7ff-f81fcd95caf3"
+      "id": "49bce665-9864-407d-ac56-c61369e4b267"
     },
     {
       "name": "Status: Retoure abgelehnt (nach Prüfung)",
@@ -1273,7 +1278,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "4cfc1b4a-f5eb-4fce-9d2c-a6efcb50b69c"
+      "id": "0ae9f14d-74cd-4603-b834-49f73051ad08"
     },
     {
       "name": "Ende: Retoure nach Prüfung abgelehnt",
@@ -1284,7 +1289,7 @@
         440.00000000000006
       ],
       "parameters": {},
-      "id": "048a169e-051d-425a-8831-0f0737af9112"
+      "id": "3d047a52-1156-47fb-8ba3-c732ea80ad15"
     },
     {
       "name": "Status: Retoure angenommen",
@@ -1308,7 +1313,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "d57f95c1-9fe2-4e2f-b0dc-7e24dbc34528"
+      "id": "f63e08aa-3304-45bb-be13-a1143d991211"
     },
     {
       "name": "Rückerstattung beauftragen (Zahlung)",
@@ -1341,7 +1346,7 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueErrorOutput",
-      "id": "a6a0650e-4268-4e81-a544-8ffa83af547e"
+      "id": "be22833f-f65d-4905-95cf-a009169ce86c"
     },
     {
       "name": "Status: Erstattung abgeschlossen",
@@ -1365,30 +1370,28 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "f4609d9d-8423-4b3f-ba93-87eb8492e480"
+      "id": "fc816934-08b0-4318-9839-cc38d88e2514"
     },
     {
       "name": "Aufgabe: ERP-Buchung",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         6720,
         160.0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'erp', retouren_id: $('Retoure übernehmen').first().json.retourenId, title: 'Bestand im ERP zurückbuchen', role: 'Buchhaltung', url: $execution.resumeFormUrl, info: $('Retoure übernehmen').first().json.artikel.map(a => a.sku + ';' + a.menge + ';' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.bestandsart).join(' / '), context: {} }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[Buchhaltung] Bestand im ERP zurückbuchen – ' + ($('Retoure übernehmen').first().json.retourenId || 'neu') }}",
+        "description": "={{ $('Retoure übernehmen').first().json.artikel.map(a => a.sku + ';' + a.menge + ';' + $('Annahme regelbasiert bewerten (Regeltabelle)').last().json.bestandsart).join(' / ') + '\\n\\n**Formular zum Bearbeiten:** ' + $execution.resumeFormUrl + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "195ff36e-86da-4117-bc23-e51556b85dcb"
+      "id": "ff60d5fd-999d-4bed-ab98-540ded00a816"
     },
     {
       "name": "Bestand im ERP zurückbuchen",
@@ -1398,7 +1401,7 @@
         6960,
         160.0
       ],
-      "webhookId": "8f531635-b16f-4c5e-8295-3f5d4ad37bca",
+      "webhookId": "910c2387-c554-4a15-b716-48eaeb5aa662",
       "parameters": {
         "resume": "form",
         "formTitle": "Bestand im ERP zurückbuchen",
@@ -1434,31 +1437,34 @@
         },
         "options": {}
       },
-      "id": "fd1dfb9c-d642-4ab1-a050-12ea5de86559"
+      "id": "0edbd1dc-a362-4d59-9fb7-cdf3f70e39b9"
     },
     {
       "name": "Aufgabe erledigt: ERP-Buchung",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         7200,
         160.0
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: ERP-Buchung').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: ERP-Buchung').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Bestand im ERP zurückbuchen').last().json }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: ERP-Buchung').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Bestand im ERP zurückbuchen').last().json || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "baf5b741-657e-47da-b918-a58b413130fb"
+      "id": "2a3a6ab8-b4af-4246-82fe-0858148b989b"
     },
     {
       "name": "Erstattung und Buchung erledigt (Join)",
@@ -1473,7 +1479,7 @@
         "combineBy": "combineByPosition",
         "options": {}
       },
-      "id": "c15f7177-f5ae-48d0-a91a-3b60a10cfa7e"
+      "id": "e28e547a-7670-44f9-a91d-e64339a9eb04"
     },
     {
       "name": "Ende: Retoure abgeschlossen",
@@ -1484,7 +1490,7 @@
         0
       ],
       "parameters": {},
-      "id": "35b1775a-4c44-4023-b38c-4f98891fd220"
+      "id": "aa867412-fe99-49b6-b52b-b94f87e16410"
     },
     {
       "name": "Störung: Retoure anlegen",
@@ -1497,7 +1503,7 @@
       "parameters": {
         "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'anlegen', service: 'Retouren-Service',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
       },
-      "id": "80287fc9-0eda-4f15-9b71-80b83dbf13e7"
+      "id": "4196fd9a-8203-4351-9593-c6612ece7c0b"
     },
     {
       "name": "Störung: Bestelldaten",
@@ -1510,7 +1516,7 @@
       "parameters": {
         "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'bestelldaten', service: 'Workflow-Gateway / ERP/CRM',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
       },
-      "id": "10242fe4-84dc-4f68-aacb-b07d0d54430e"
+      "id": "a1eb4bd8-aafb-4847-8107-d18d3da8af99"
     },
     {
       "name": "Störung: Label",
@@ -1523,7 +1529,7 @@
       "parameters": {
         "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'label', service: 'Versanddienstleister',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
       },
-      "id": "0e0be97c-a0c5-4da3-95a7-a9d5de000b41"
+      "id": "73b22b4d-f8c0-4ae2-8dc3-947da119b68f"
     },
     {
       "name": "Störung: Erstattung",
@@ -1536,30 +1542,41 @@
       "parameters": {
         "jsCode": "// Fehlerausgang: Service nach 3 Versuchen nicht erreichbar\nconst e = $input.first().json.error || $input.first().json;\nreturn [{ json: { schritt: 'erstattung', service: 'Zahlungsdienstleister',\n  fehler: (e && (e.message || e.description)) || JSON.stringify(e).slice(0, 300) } }];"
       },
-      "id": "3f0f5009-59a4-483f-aabd-0eabab114c4f"
+      "id": "92b34407-f045-4797-a0b7-0763c2f10053"
+    },
+    {
+      "name": "Störungskontext",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        1100.0
+      ],
+      "parameters": {
+        "jsCode": "// Gemeinsamer Punkt aller Fehlerausgaenge: merkt sich Schritt/Service fuer Formular und Switch\nreturn [{ json: $input.first().json }];"
+      },
+      "id": "8a2eba8b-f4d8-4bff-951d-0ee67f3af5a9"
     },
     {
       "name": "Aufgabe: Störung klären",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         3120,
         1100.0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://127.0.0.1:8003/tasks",
-        "options": {
-          "timeout": 10000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ key: $execution.id + '-' + 'stoerung-' + $json.schritt, retouren_id: ($('Retoure übernehmen').isExecuted ? $('Retoure übernehmen').first().json.retourenId : null), title: 'Störung klären', role: 'IT', url: $execution.resumeFormUrl, info: $json.service + ' nicht erreichbar: ' + $json.fehler, context: { schritt: $json.schritt, service: $json.service, fehler: $json.fehler } }) }}"
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ '[IT] Störung klären – ' + (($('Retoure übernehmen').isExecuted ? $('Retoure übernehmen').first().json.retourenId : null) || 'neu') }}",
+        "description": "={{ $json.service + ' nicht erreichbar: ' + $json.fehler + '\\n\\n**Formular zum Bearbeiten:** ' + $execution.resumeFormUrl + '\\n\\nn8n-Ausführung: ' + $execution.id }}",
+        "additionalFields": {}
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
-      "id": "7d3061ea-99ee-418b-90fc-6339d645eb0a"
+      "id": "8ddb4d82-8564-486a-b20a-cee39fdd71bf"
     },
     {
       "name": "Störung klären",
@@ -1569,11 +1586,11 @@
         3360,
         1100.0
       ],
-      "webhookId": "b928b589-adf8-4eb0-8d29-584d555f9bd0",
+      "webhookId": "47f48d22-37a7-440d-a81d-4ef877ef146a",
       "parameters": {
         "resume": "form",
         "formTitle": "Störung klären",
-        "formDescription": "=<b>{{ $('Aufgabe: Störung klären').last().json.context.service }}</b> ist nach 3 Versuchen nicht erreichbar.<br>Fehler: {{ $('Aufgabe: Störung klären').last().json.context.fehler }}<br><br>Service prüfen bzw. Betreiber informieren. „Erneut versuchen“ wiederholt den Schritt (Label und Zahlung idempotent über die Retouren-ID).",
+        "formDescription": "=<b>{{ $('Störungskontext').last().json.service }}</b> ist nach 3 Versuchen nicht erreichbar.<br>Fehler: {{ $('Störungskontext').last().json.fehler }}<br><br>Service prüfen bzw. Betreiber informieren. „Erneut versuchen“ wiederholt den Schritt (Label und Zahlung idempotent über die Retouren-ID).",
         "formFields": {
           "values": [
             {
@@ -1600,31 +1617,34 @@
         },
         "options": {}
       },
-      "id": "4c0e58d1-cdae-4843-91eb-143acffae0bf"
+      "id": "9b0a1c75-1aea-4d8f-89af-707bbbe5086a"
     },
     {
       "name": "Aufgabe erledigt: Störung",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         3600,
         1100.0
       ],
       "parameters": {
-        "method": "PATCH",
-        "url": "=http://127.0.0.1:8003/tasks/{{ $('Aufgabe: Störung klären').last().json.key }}/complete",
-        "options": {
-          "timeout": 10000
+        "resource": "card",
+        "operation": "update",
+        "id": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Aufgabe: Störung klären').last().json.id }}"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ result: $('Störung klären').last().json }) }}"
+        "updateFields": {
+          "idList": "={{ $env.TRELLO_LIST_ERLEDIGT }}",
+          "desc": "={{ $('Aufgabe: Störung klären').last().json.desc + '\\n\\n---\\n**Ergebnis:**\\n' + Object.entries($('Störung klären').last().json || {}).filter(([k]) => !['submittedAt','formMode'].includes(k)).map(([k, v]) => '- ' + k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\\n') }}"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "777fbfa1-e121-48dd-9976-cf52893405e8"
+      "id": "0a7167a7-04c1-4414-8af3-735aca68e1c4"
     },
     {
       "name": "Wie weiter nach Störung?",
@@ -1647,8 +1667,8 @@
                 },
                 "conditions": [
                   {
-                    "id": "4b5146fd-2ad8-4353-87d9-da76d20e79f9",
-                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "id": "40d5aca6-ec08-4a30-9d42-df3ffede8772",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Störungskontext').last().json.schritt : 'abbrechen' }}",
                     "rightValue": "anlegen",
                     "operator": {
                       "type": "string",
@@ -1671,8 +1691,8 @@
                 },
                 "conditions": [
                   {
-                    "id": "2174e2aa-f323-4e65-a099-b3eafa3fe208",
-                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "id": "eb310ef7-3e9a-4866-881c-afa3253b593b",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Störungskontext').last().json.schritt : 'abbrechen' }}",
                     "rightValue": "bestelldaten",
                     "operator": {
                       "type": "string",
@@ -1695,8 +1715,8 @@
                 },
                 "conditions": [
                   {
-                    "id": "909112d6-90f0-4a94-b826-1db0d4a34081",
-                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "id": "d0123318-8eee-4030-a108-a08ae0decd84",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Störungskontext').last().json.schritt : 'abbrechen' }}",
                     "rightValue": "label",
                     "operator": {
                       "type": "string",
@@ -1719,8 +1739,8 @@
                 },
                 "conditions": [
                   {
-                    "id": "bdc8017c-fc77-42d8-807f-7232713893a6",
-                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "id": "e7dd5d34-0ef4-4646-a5fd-5d89b12a5fd9",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Störungskontext').last().json.schritt : 'abbrechen' }}",
                     "rightValue": "erstattung",
                     "operator": {
                       "type": "string",
@@ -1743,8 +1763,8 @@
                 },
                 "conditions": [
                   {
-                    "id": "781203d5-7139-4ef0-b473-55dcde5c80b7",
-                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Aufgabe: Störung klären').last().json.context.schritt : 'abbrechen' }}",
+                    "id": "b6dcdb6f-0cb8-48ed-b168-662f5256403b",
+                    "leftValue": "={{ $('Störung klären').last().json['Entscheidung'] === 'Erneut versuchen' ? $('Störungskontext').last().json.schritt : 'abbrechen' }}",
                     "rightValue": "abbrechen",
                     "operator": {
                       "type": "string",
@@ -1761,7 +1781,7 @@
         },
         "options": {}
       },
-      "id": "4e774d1a-6d19-45b8-960a-1c93fe7d3fd8"
+      "id": "66113552-f00c-4c4f-ac19-451aa52a245e"
     },
     {
       "name": "Status: Retoure storniert (Störung)",
@@ -1779,13 +1799,13 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.storniert', payload: { grund: 'Abbruch nach Störung: ' + $('Aufgabe: Störung klären').last().json.context.service }, bemerkung: '' }) }}"
+        "jsonBody": "={{ JSON.stringify({ event_type: 'retoure.storniert', payload: { grund: 'Abbruch nach Störung: ' + $('Störungskontext').last().json.service }, bemerkung: '' }) }}"
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "onError": "continueRegularOutput",
-      "id": "9eada876-5f4a-48db-87ea-92a939d74fa6"
+      "id": "79845c14-e18e-4a4b-8f64-9fc54ebfb7ca"
     },
     {
       "name": "Ende: Vorgang wegen Störung abgebrochen",
@@ -1796,10 +1816,10 @@
         1300.0
       ],
       "parameters": {},
-      "id": "9b8749dd-1305-4cf9-8cb2-56fc226e9ae4"
+      "id": "1ca8c716-fc12-4447-813d-cdd998a50614"
     },
     {
-      "name": "Notiz 62",
+      "name": "Notiz 63",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -1812,7 +1832,7 @@
         "height": 180,
         "color": 3
       },
-      "id": "6974d5df-8f7c-4d5a-9d15-5f5b45eecde7"
+      "id": "ca3c5f63-84f9-44af-b437-5966c1987742"
     }
   ],
   "connections": {
@@ -2422,7 +2442,7 @@
       "main": [
         [
           {
-            "node": "Aufgabe: Störung klären",
+            "node": "Störungskontext",
             "type": "main",
             "index": 0
           }
@@ -2433,7 +2453,7 @@
       "main": [
         [
           {
-            "node": "Aufgabe: Störung klären",
+            "node": "Störungskontext",
             "type": "main",
             "index": 0
           }
@@ -2444,7 +2464,7 @@
       "main": [
         [
           {
-            "node": "Aufgabe: Störung klären",
+            "node": "Störungskontext",
             "type": "main",
             "index": 0
           }
@@ -2452,6 +2472,17 @@
       ]
     },
     "Störung: Erstattung": {
+      "main": [
+        [
+          {
+            "node": "Störungskontext",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Störungskontext": {
       "main": [
         [
           {

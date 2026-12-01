@@ -32,8 +32,5 @@ def test_stoerung_liefert_503(client):
     assert client.post("/labels", json={"retouren_id": "RET-2026-000001"}).status_code == 503
 
 
-def test_aufgabe_einstellen_und_erledigen(client):
-    client.post("/tasks", json={"key": "1-erp", "title": "ERP", "role": "Buchhaltung"})
-    client.patch("/tasks/1-erp/complete", json={"result": {"Ergebnis": "Gebucht"}})
-    assert client.get("/tasks", params={"status": "ERLEDIGT"}).json()[0]["key"] == "1-erp"
-    assert "Aufgabenliste" in client.get("/").text
+def test_oberflaeche(client):
+    assert "Demo-Steuerung" in client.get("/").text

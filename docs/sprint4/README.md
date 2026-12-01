@@ -12,7 +12,8 @@ Der Workflow baut auf den Sprint-2-Diensten auf: Retouren-Service, gRPC-Warenein
 | n8n-Workflow | 5678 | `n8n/ShopEasy_Retourenprozess.json` | Prozesssteuerung: Gateways, Warten, User Tasks, Fehlerpfade |
 | n8n-Fehler-Workflow | – | `n8n/ShopEasy_Fehler_Workflow.json` | unerwartete Fehler → IT-Aufgabe |
 | Workflow-Gateway | 8004 | `src/shopeasy/workflow_gateway/` | Brücke n8n ↔ RabbitMQ/Retourenakte |
-| Mock-Backend | 8003 | `src/shopeasy/backend_mock/` | ERP/CRM, Versand, Zahlung, Tasklist, Störungen |
+| Mock-Backend | 8003 | `src/shopeasy/backend_mock/` | ERP/CRM, Versand, Zahlung, Demo-Steuerung (Störungen) |
+| Aufgabenliste | – | Trello-Board (n8n-Trello-Node) | eine Karte je menschlicher Aktivität |
 | E-Mail-Kanal | 8002 | `POST /returns/email` im Retouren-Service | erfasste Mail-Retoure mit Kanal `EMAIL` anlegen |
 | Suche per Bestellung | – | `retourenakte.suche_per_bestellung` | Dublettenprüfung |
 
@@ -42,11 +43,22 @@ Logs liegen in `data/logs/`. Mit Docker geht es auch: `docker compose up -d --bu
 **n8n einrichten (einmalig):**
 1. http://localhost:5678 öffnen und den Owner-Account anlegen.
 2. Beide JSON-Dateien aus `n8n/` importieren (*Import from File*).
-3. Den Gmail-Trigger „Retouren-E-Mail eingegangen“ einrichten:
+3. **Trello:** Board mit den Listen „Offen“ und „Erledigt“ anlegen. API-Key und Token auf https://trello.com/power-ups/admin erzeugen und in n8n die Credential *Trello API* anlegen. Die Trello-Nodes (alle „Aufgabe: …“ / „Aufgabe erledigt: …“) nutzen sie. Die Listen-IDs kommen nach `scripts/sprint4.env` (Vorlage `sprint4.env.example`), danach n8n neu starten.
+4. Den Gmail-Trigger „Retouren-E-Mail eingegangen“ einrichten:
    - Credential *Gmail OAuth2* anlegen: Google-Cloud-Projekt, Gmail API aktivieren, OAuth-Client „Webanwendung“, Redirect `http://localhost:5678/rest/oauth2-credential/callback`.
    - Der Filter steht schon: Betreff enthält Retoure, Rücksendung oder Rückgabe.
-4. Im Haupt-Workflow unter *Settings → Error Workflow* den Fehler-Workflow auswählen.
-5. Beide Workflows aktivieren.
+5. Im Haupt-Workflow unter *Settings → Error Workflow* den Fehler-Workflow auswählen.
+6. Beide Workflows veröffentlichen (*Publish*).
+
+## Menschliche Aktivitäten (Trello + Formular)
+
+1. Der Node „Aufgabe: …“ legt eine Karte in **Offen** an. Titel: `[Rolle] Aufgabe – RET-…`, Beschreibung: Infos und **Formular-Link** (`$execution.resumeFormUrl`).
+2. Die Ausführung wartet im Wait-Node, das ist das Formular.
+3. Die Mitarbeiterin oder der Mitarbeiter öffnet die Karte, klickt den Link und sendet das Formular ab. Dieses Absenden ist die Bestätigung.
+4. Der Node „Aufgabe erledigt: …“ verschiebt die Karte nach **Erledigt** und schreibt das Ergebnis in die Beschreibung.
+5. Der Switch wertet das Formularfeld aus.
+
+Warum nicht direkt in Trello entscheiden (Karte verschieben)? Der Trello-Trigger braucht eine öffentlich erreichbare n8n-URL, und eine Karte hat keine Pflichtfelder wie die Begründung. Deshalb steuert n8n Trello nur ausgehend, und die Entscheidung fällt im Formular.
 
 ## Ablauf und BPMN-Zuordnung
 
@@ -56,11 +68,11 @@ Logs liegen in `data/logs/`. Mit Docker geht es auch: `docker compose up -d --bu
 | Start E-Mail, „Angaben extrahieren (KI)“ (Sprint 4: User Task) | Gmail-Trigger → Formular „Retoureninformation aus Mail erfassen“ → `POST /returns/email` → Start wie oben |
 | „Bestell- und Kundendaten abrufen“ | Dubletten über Gateway (Akte), Bestellung über Mock-ERP |
 | DMN „Berechtigung und Missbrauchsrisiko“ | Code-Node mit Entscheidungstabelle + Switch |
-| User Task „Auffällige Retoure prüfen“ | Tasklist-Eintrag + Formular |
+| User Task „Auffällige Retoure prüfen“ | Trello-Karte + Formular |
 | „Retourenlabel erzeugen“ + Status | Mock-Versand → Event `label.bereitgestellt` |
 | Subprozess „Rücksendung überwachen“ (30 Tage) | Korrelation `ware.eingegangen` + Wait (max. 30 Tage) → bei Frist User Task „Offene Retoure prüfen“ → ggf. `retoure.storniert` |
 | „Wareneingang registrieren“ (gRPC) | Scanner-CLI `receive` → gRPC → Event → Gateway setzt die Instanz fort |
-| „Ware prüfen und Zustand erfassen (Scanner-App)“ | Tasklist-Hinweis, Scanner-CLI `inspect` → gRPC → `pruefung.abgeschlossen` → Instanz fortsetzen |
+| „Ware prüfen und Zustand erfassen (Scanner-App)“ | Trello-Karte (Hinweis), Scanner-CLI `inspect` → gRPC → `pruefung.abgeschlossen` → Instanz fortsetzen, Karte → Erledigt |
 | DMN „Annahme regelbasiert bewerten“ | Code-Node mit Entscheidungstabelle + Switch |
 | User Task „Grenzfall entscheiden“ | Formular → `retoure.angenommen` bzw. `retoure.abgelehnt` |
 | Parallel: Erstattung ‖ Bestandsbuchung | Mock-Zahlung (Idempotency-Key = Retouren-ID) → `erstattung.abgeschlossen` ‖ User Task ERP-Buchung (Sprint 5: RPA) → Merge (Join) |
@@ -97,11 +109,12 @@ Logs liegen in `data/logs/`. Mit Docker geht es auch: `docker compose up -d --bu
 - **Idempotenz:** Label und Erstattung laufen über die Retouren-ID, eine Wiederholung führt also nicht zur Doppelzahlung.
 - **Status-Events** sind best effort. Ist RabbitMQ weg, bleibt der Status in der Akte gesetzt (`event_gesendet: false`).
 - **Gateway → n8n:** 3 Versuche. Ist n8n nicht erreichbar, geht das Event in `retouren.dlq` und nicht verloren.
-- **Unerwartete Fehler:** Der Fehler-Workflow stellt eine IT-Aufgabe mit Link zur Ausführung ein.
+- **Unerwartete Fehler:** Der Fehler-Workflow legt eine Trello-Karte für die IT mit Link zur Ausführung an.
+- **Trello:** Karte anlegen wird 3× versucht. Klappt es nicht, bricht der Workflow ab und landet im Fehler-Workflow. Karte verschieben ist best effort.
 
 ## Testfälle
 
-Hilfsskript: `./scripts/sprint4_testfall.sh` · Tasklist: http://127.0.0.1:8003
+Hilfsskript: `./scripts/sprint4_testfall.sh` · Aufgaben: Trello-Board · Störungen: http://127.0.0.1:8003
 
 | # | Testfall | Ablauf | Erwartung |
 |---|---|---|---|
@@ -116,7 +129,7 @@ Hilfsskript: `./scripts/sprint4_testfall.sh` · Tasklist: http://127.0.0.1:8003
 | T9 | Zahlung nicht erreichbar | `stoerung zahlung an` → bis zur Annahme → *Erneut versuchen* | genau eine Erstattung (`GET :8003/refunds`) |
 | T10 | ERP nicht erreichbar → Abbruch | `stoerung erp an` → `webshop ORD-100303` → *Vorgang abbrechen* | `retoure.storniert` |
 
-Nachweis: n8n *Executions*, Tasklist *Erledigt*, `status RET-…` (Historie), `data/eventlog.csv`, RabbitMQ-Oberfläche.
+Nachweis: n8n *Executions*, Trello-Liste *Erledigt* (Ergebnis in der Kartenbeschreibung), `status RET-…` (Historie), `data/eventlog.csv`, RabbitMQ-Oberfläche.
 Tests ohne Dienste: `uv run pytest tests/test_workflow_gateway.py tests/test_backend_mock.py`.
 
 ## Abgrenzung

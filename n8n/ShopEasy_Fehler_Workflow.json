@@ -2,7 +2,7 @@
   "name": "ShopEasy Fehler-Workflow (Sprint 4)",
   "nodes": [
     {
-      "id": "63f06880-cca9-4aa4-a962-7fa45ac01251",
+      "id": "5027f3f0-b27f-4788-bf6f-6c5e016326b8",
       "name": "Workflow-Fehler aufgetreten",
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
@@ -13,7 +13,7 @@
       "parameters": {}
     },
     {
-      "id": "8930fdfd-d71e-4b7d-b632-c8cad06cd7b3",
+      "id": "439c131f-6f4b-4853-8db8-8c8718367c5f",
       "name": "Fehlermeldung aufbereiten",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -22,14 +22,14 @@
         0
       ],
       "parameters": {
-        "jsCode": "const e = $input.first().json;\nreturn [{ json: {\n  key: 'fehler-' + (e.execution?.id || Date.now()),\n  retouren_id: null,\n  title: 'Technischer Fehler im Workflow prüfen',\n  role: 'IT',\n  url: e.execution?.url || 'http://localhost:5678',\n  info: (e.execution?.lastNodeExecuted || '?') + ': ' + (e.execution?.error?.message || 'unbekannter Fehler'),\n  context: { workflow: e.workflow?.name, executionId: e.execution?.id },\n} }];"
+        "jsCode": "const e = $input.first().json;\nreturn [{ json: {\n  titel: '[IT] Technischer Fehler im Workflow prüfen – ' + (e.execution?.lastNodeExecuted || '?'),\n  beschreibung: 'Fehler: ' + (e.execution?.error?.message || 'unbekannt')\n    + '\\n\\n**Ausführung:** ' + (e.execution?.url || 'http://localhost:5678')\n    + '\\n\\nWorkflow: ' + (e.workflow?.name || '?'),\n} }];"
       }
     },
     {
-      "id": "6e01be13-64b9-4859-aff4-cde16a9aad25",
-      "name": "Aufgabe für IT einstellen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "id": "7a742519-192c-48a6-b49d-e03371b0e3de",
+      "name": "Trello-Karte für IT anlegen",
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
       "position": [
         480,
         0
@@ -38,14 +38,12 @@
       "maxTries": 3,
       "waitBetweenTries": 5000,
       "parameters": {
-        "method": "POST",
-        "url": "http://127.0.0.1:8003/tasks",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
-        "options": {
-          "timeout": 10000
-        }
+        "resource": "card",
+        "operation": "create",
+        "listId": "={{ $env.TRELLO_LIST_OFFEN }}",
+        "name": "={{ $json.titel }}",
+        "description": "={{ $json.beschreibung }}",
+        "additionalFields": {}
       }
     }
   ],
@@ -65,7 +63,7 @@
       "main": [
         [
           {
-            "node": "Aufgabe für IT einstellen",
+            "node": "Trello-Karte für IT anlegen",
             "type": "main",
             "index": 0
           }
