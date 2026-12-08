@@ -38,7 +38,7 @@ Jedes Mal:
 ./scripts/sprint4_n8n.sh            # n8n im eigenen Terminal (npx, Node 20.19–24)
 ./scripts/sprint4_stop.sh           # Dienste stoppen
 ```
-Logs liegen in `data/logs/`. Mit Docker geht es auch: `docker compose up -d --build` startet zusätzlich `workflow-gateway` und `backend-mock`. n8n läuft auch dann außerhalb.
+Logs liegen in `data/logs/`. Mit Docker geht es auch: `docker compose up -d --build` startet zusätzlich `workflow-gateway` und `backend-mock`. n8n läuft auch dann außerhalb. Das Gateway im Container erreicht n8n über `host.docker.internal`: `N8N_URL_INTERN` (in `docker-compose.yml` gesetzt) schreibt die Resume-URLs `http://localhost:5678/...` dafür um. Ohne die Variable bleiben sie unverändert, so läuft der native Start.
 
 **n8n einrichten (einmalig):**
 1. http://localhost:5678 öffnen und den Owner-Account anlegen.

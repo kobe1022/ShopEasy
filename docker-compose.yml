@@ -108,6 +108,8 @@ services:
       WORKFLOW_DB: /daten/workflow.db
       SERVICE_HOST: 0.0.0.0
       N8N_START_WEBHOOK: http://host.docker.internal:5678/webhook/retoure-gestartet
+      # n8n nennt in den Resume-URLs localhost:5678, im Container ist das nicht der PC
+      N8N_URL_INTERN: http://host.docker.internal:5678
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

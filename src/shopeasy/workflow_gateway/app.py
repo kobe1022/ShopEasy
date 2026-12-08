@@ -21,6 +21,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
@@ -67,8 +68,29 @@ class N8nNichtErreichbar(Exception):
     pass
 
 
+LOKALE_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def n8n_adresse(url: str) -> str:
+    """Resume-URL so umschreiben, dass das Gateway n8n erreicht.
+
+    n8n erzeugt Resume-URLs mit seiner eigenen Adresse, meist http://localhost:5678/...
+    Im Container zeigt localhost auf den Container selbst. Ist `N8N_URL_INTERN`
+    gesetzt, ersetzt das Gateway Schema, Host und Port von lokalen Adressen dadurch.
+    Gespeichert wird die URL unveraendert, umgeschrieben wird erst beim Senden.
+    """
+    if not config.N8N_URL_INTERN:
+        return url
+    teile = urlsplit(url)
+    if teile.hostname not in LOKALE_HOSTS:
+        return url
+    ziel = urlsplit(config.N8N_URL_INTERN)
+    return urlunsplit((ziel.scheme, ziel.netloc, teile.path, teile.query, teile.fragment))
+
+
 def an_n8n_senden(url: str, daten: dict[str, Any]) -> None:
     """POST an n8n mit Wiederholung (n8n startet evtl. noch oder wartet gleich erst)."""
+    url = n8n_adresse(url)
     letzter_fehler: Exception | None = None
     for versuch in range(1, AUFRUF_VERSUCHE + 1):
         try:

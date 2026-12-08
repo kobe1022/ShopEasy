@@ -157,6 +157,40 @@ def test_event_vor_korrelation_wird_vorgemerkt(client, umgebung):
     assert aufrufe[0][0] == "http://n8n/resume/2"  # Hintergrundaufgabe laeuft im TestClient direkt
 
 
+def test_resume_url_im_container_umgeschrieben(client, umgebung, monkeypatch):
+    _, aufrufe = umgebung
+    monkeypatch.setattr(config, "N8N_URL_INTERN", "http://host.docker.internal:5678")
+    client.post(
+        "/workflow/korrelationen",
+        json={
+            "retouren_id": "RET-2026-000001",
+            "ereignis": "ware.eingegangen",
+            "resume_url": "http://localhost:5678/webhook-waiting/42?a=1",
+        },
+    )
+    event = build_event(
+        EventType.WARE_EINGEGANGEN,
+        "RET-2026-000001",
+        "warehouse-grpc",
+        WareEingegangenPayload(scanner_id="S1", pruef_frist="2026-12-01T10:00:00Z"),
+    )
+    gateway.ereignis_verarbeiten(event)
+    assert aufrufe[0][0] == "http://host.docker.internal:5678/webhook-waiting/42?a=1"
+
+
+@pytest.mark.parametrize(
+    ("intern", "url", "erwartet"),
+    [
+        ("", "http://localhost:5678/x", "http://localhost:5678/x"),
+        ("http://host.docker.internal:5678", "http://127.0.0.1:5678/x", "http://host.docker.internal:5678/x"),
+        ("http://host.docker.internal:5678", "https://n8n.example.org/x", "https://n8n.example.org/x"),
+    ],
+)
+def test_n8n_adresse(monkeypatch, intern, url, erwartet):
+    monkeypatch.setattr(config, "N8N_URL_INTERN", intern)
+    assert gateway.n8n_adresse(url) == erwartet
+
+
 def test_n8n_nicht_erreichbar_wirft(umgebung, monkeypatch):
     def kaputt(url, json, timeout):
         raise httpx.ConnectError("down")

@@ -27,3 +27,8 @@ WORKFLOW_DB = os.environ.get("WORKFLOW_DB", "data/workflow.db")
 N8N_START_WEBHOOK = os.environ.get(
     "N8N_START_WEBHOOK", "http://127.0.0.1:5678/webhook/retoure-gestartet"
 )
+# Adresse von n8n, wie das Gateway sie erreicht. n8n schreibt seine Resume-URLs mit
+# der eigenen Adresse (http://localhost:5678/...). Laeuft das Gateway im Container,
+# zeigt localhost auf den Container selbst: dann hier http://host.docker.internal:5678
+# setzen. Leer = URLs unveraendert benutzen (alles laeuft nativ auf demselben Rechner).
+N8N_URL_INTERN = os.environ.get("N8N_URL_INTERN", "")
